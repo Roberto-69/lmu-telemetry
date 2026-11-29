@@ -72,6 +72,24 @@
       return pb; // senza questi dati niente badge, il resto funziona
     }
   }
+  async function withSetups(pb) {
+    try {
+      const rows = await api("lap_setups?select=lap_id,file_name,folder,saved_at");
+      const by = new Map(rows.map((x) => [x.lap_id, x]));
+      return pb.map((p) => (by.has(p.lap_id) ? { ...p, setup: by.get(p.lap_id) } : p));
+    } catch {
+      return pb;
+    }
+  }
+  function saveText(name, text) {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: name });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  const SETUP_ICON = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2v8m0 0L4.8 6.8M8 10l3.2-3.2M3 12.5h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const clsBadge = (id) => `<span class="badge cls ${id}">${esc(clsLabel(id))}</span>`;
   const SESSION_IT = { practice: "Prove", qualify: "Qualifica", race: "Gara", warmup: "Warm-up", testday: "Test" };
   const GRIP_IT = ["Verde", "Bassa", "Media", "Alta", "Satura"];
@@ -192,7 +210,9 @@
           state.era ? api(`v_pb_archive?select=*&archived_by=eq.${state.era}`) : api("v_pb?select=*&is_current=is.true"),
           api("resets?select=*&order=id.desc"),
         ]);
-        return { pb: await withQuali(pb), recent: await recentP, resets, legacy: false };
+        const [pbQ, pbS] = await Promise.all([withQuali(pb), withSetups(pb)]);
+        const sm = new Map(pbS.filter((p) => p.setup).map((p) => [p.lap_id, p.setup]));
+        return { pb: pbQ.map((p) => (sm.has(p.lap_id) ? { ...p, setup: sm.get(p.lap_id) } : p)), recent: await recentP, resets, legacy: false };
       } catch (e) {
         if (state.era) throw e;
         // database non ancora aggiornato: viste di prima, niente telemetria / archivio / reset
@@ -218,6 +238,11 @@
       if (!rows.length) throw new Error("telemetria mancante");
       return window.LMU_COMPARE.decode(rows[0]);
     },
+    async setup(r) {
+      const rows = await api(`lap_setups?select=file_name,content&lap_id=eq.${r.lapId}`);
+      if (!rows.length) throw new Error("setup mancante");
+      return rows[0];
+    },
     reset(body) {
       return rpc("reset_leaderboards", body);
     },
@@ -230,7 +255,9 @@
   const Demo = {
     async overview() {
       demoLaps = demoLaps || window.LMU_DEMO.generate();
-      return aggregate(demoLaps);
+      const out = aggregate(demoLaps);
+      out.pb.forEach((p) => { const s = window.LMU_DEMO.setupInfo(p); if (s) p.setup = s; });
+      return out;
     },
     async history(r) {
       return demoLaps
@@ -241,6 +268,9 @@
       return demoLaps
         .filter((l) => l.driver_id === r.driver_id && l.track_id === r.track_id && l.car_id === r.car_id)
         .sort((a, b) => (a.driven_at < b.driven_at ? 1 : -1));
+    },
+    async setup(r) {
+      return window.LMU_DEMO.setupFile(r);
     },
     async trace(r) {
       return window.LMU_DEMO.trace({ track_id: r.track_id, driver_id: r.driver_id, car_id: r.car_id, length_m: r.lap.length, best: r.best });
@@ -268,7 +298,7 @@
         pbS: [num(p.best_s1), num(p.best_s2), num(p.best_s3)],
         theo: num(p.theoretical),
         laps: p.valid_laps, last: p.last_driven,
-        era: p.era_id ?? 0, lapId: p.lap_id, hasTrace: !!p.has_trace, kind,
+        era: p.era_id ?? 0, lapId: p.lap_id, hasTrace: !!p.has_trace, kind, setup: p.setup || null,
         quali: kind === "quali" ? qualiInfo(p) || { session: true } : null,
         lap: {
           s: [num(lap.s1), num(lap.s2), num(lap.s3)],
@@ -501,7 +531,7 @@
           <td class="pos ${i < 3 ? "p" + (i + 1) : ""}">${i + 1}</td>
           <td><div class="driver"><span class="cls-bar ${esc(r.cls)}"></span><div style="min-width:0">
             <div class="nick">${esc(r.nick)}${moveHtml(r, i, before)}${dot}</div><div class="car">${esc(r.car)}</div></div></div></td>
-          <td class="r"><span class="time">${fmtLap(r.best)}</span></td>
+          <td class="r"><span class="time-c">${r.setup ? `<button class="setup-dl" data-setup="${esc(r.key)}" title="Scarica l'ultimo setup salvato da ${esc(r.nick)} per questa pista e auto: ${esc(r.setup.file_name)}${r.setup.saved_at ? ` · salvato il ${new Date(r.setup.saved_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}` : ""}" aria-label="Scarica il setup">${SETUP_ICON}</button>` : ""}<span class="time">${fmtLap(r.best)}</span></span></td>
           <td class="r"><span class="gap">${i === 0 ? "" : fmtGap(gap)}</span></td>
           ${secs}
           <td class="r col-ideal"><span class="ideal">${fmtLap(r.theo)}</span></td>
@@ -745,6 +775,23 @@
       clearCaches();
       load();
     });
+    $app.querySelectorAll("[data-setup]").forEach((b) =>
+      b.addEventListener("click", async (e) => {
+        e.stopPropagation(); // non seleziona la riga
+        const r = rows.find((x) => x.key === b.dataset.setup);
+        if (!r || b.classList.contains("busy")) return;
+        b.classList.add("busy");
+        try {
+          const f = await source().setup(r);
+          saveText(f.file_name, f.content);
+        } catch {
+          b.classList.add("err");
+          b.title = "Setup non disponibile, riprova più tardi";
+        } finally {
+          b.classList.remove("busy");
+        }
+      })
+    );
     $app.querySelectorAll("tr[data-key]").forEach((tr) =>
       tr.addEventListener("click", () => {
         state.selKey = tr.dataset.key;
