@@ -147,6 +147,26 @@
     for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
     return h >>> 0;
   }
+  // setup finti: solo per far vedere l'icona di download nella demo
+  function setupHash(p) {
+    let h = 7;
+    for (const c of `${p.driver_id}|${p.track_id}|${p.car_id}`) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return h;
+  }
+  function setupInfo(p) {
+    const h = setupHash(p);
+    if (h % 2) return null;
+    const name = `${String(p.car || "Auto").split(" ")[0]} ${String(p.track_display || "Pista").split(" ")[0]} ${["Quali", "Gara", "Endu"][h % 3]}.svm`;
+    return { lap_id: p.lap_id, file_name: name, folder: p.track_display || "", saved_at: new Date(Date.now() - (h % 72) * 3600e3).toISOString() };
+  }
+  function setupFile(r) {
+    const h = setupHash(r);
+    return {
+      file_name: r.setup.file_name,
+      content: `VehicleClassSetting="${r.car}"\r\nUpgradeSetting=(0,0,0,0)\r\n//Demo: setup di esempio\r\n\r\n[GENERAL]\r\nNotes="Setup demo di ${r.nick}"\r\nFuelSetting=${40 + (h % 40)}//Carburante\r\n\r\n[FRONTWING]\r\nFWSetting=${h % 10}//Ala anteriore\r\n\r\n[REARWING]\r\nRWSetting=${(h >> 3) % 12}//Ala posteriore\r\n`,
+    };
+  }
+
   function trace(row) {
     const len = row.length_m || 5000;
     const STEP = 5;
@@ -237,5 +257,5 @@
     return { n, step: STEP, t, speed, thr, brk, steer, gear, x, z, y, wheel: 480 };
   }
 
-  window.LMU_DEMO = { generate, trace };
+  window.LMU_DEMO = { generate, trace, setupInfo, setupFile };
 })();
