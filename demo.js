@@ -230,7 +230,11 @@
       steer[i] = Math.max(-1, Math.min(1, curv[i] * 30));
       gear[i] = Math.max(1, Math.min(7, Math.ceil(speed[i] / 45)));
     }
-    return { n, step: STEP, t, speed, thr, brk, steer, gear, x, z };
+    // altezza: colline dolci uguali per tutti i piloti della pista (per la vista 3D)
+    const y = new Float64Array(n);
+    const h1 = 4 + tr() * 10, h2 = 2 + tr() * 6, p1 = tr() * 6.28, p2 = tr() * 6.28;
+    for (let i = 0; i < n; i++) { const a = (2 * Math.PI * i) / n; y[i] = h1 * Math.sin(a * 2 + p1) + h2 * Math.sin(a * 5 + p2); }
+    return { n, step: STEP, t, speed, thr, brk, steer, gear, x, z, y, wheel: 480 };
   }
 
   window.LMU_DEMO = { generate, trace };
