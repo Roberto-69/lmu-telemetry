@@ -250,6 +250,10 @@
       ${extraRow()}
       <div class="cmp-top">
         <div class="panel cmp-map"><svg id="cmpMap" viewBox="0 0 ${MW} ${MH}" preserveAspectRatio="xMidYMid meet"></svg>
+          <canvas id="cmpMap3d" style="display:none" title="Trascina per girare · rotellina per avvicinare · doppio clic per tornare alla vista iniziale"></canvas>
+          <div class="map-tools"><span class="seg" id="mapView"><button data-v="2d" class="on">2D</button><button data-v="3d" title="Pista in 3D con le altezze">3D</button></span>
+            <button class="zbtn map-ex" id="mapEx" style="display:none" title="Esagerazione delle altezze"></button></div>
+          <div class="map-note" id="mapNote" style="display:none"></div>
           <div class="cmp-steps"><button class="sbtn" data-d="1" aria-label="Avanti di un passo" title="Avanti (→) · tieni premuto per scorrere">▲</button><button class="sbtn" data-d="-1" aria-label="Indietro di un passo" title="Indietro (←) · tieni premuto per scorrere">▼</button></div></div>
         <div class="panel cmp-traj">
           <div class="panel-head"><h2>Traiettoria</h2>
@@ -324,6 +328,7 @@
       s += `<circle id="cmpDot" r="6" cx="${mx(cur).toFixed(1)}" cy="${my(cur).toFixed(1)}" fill="var(--accent)" stroke="var(--bg)" stroke-width="2"/>`;
       document.getElementById("cmpMap").innerHTML = s;
       showViewBox();
+      paint3d();
     }
 
     // ---- traiettoria
@@ -458,6 +463,7 @@
       });
       updateBox();
       if (view === "3d") render3d(dt);
+      if (mview === "3d") renderMap3d();
     }
 
     // i pallini restano sempre al centro: è la pista a scorrere sotto (in riproduzione segue la tua auto)
@@ -532,7 +538,8 @@
           drivers: DR.map((d) => ({ T: d.T, color: cssColor(d.c), nick: d.nick })),
           colors: { sky: cssColor("var(--bg-2)"), ground: "#1c2a22", road: "#3a3f48", green: cssColor("var(--green)"), red: cssColor("var(--red)") },
         });
-        el._cmpDispose = () => v3 && v3.dispose();
+        const prev = el._cmpDispose;
+        el._cmpDispose = () => { if (prev) prev(); v3.dispose(); };
         drawTraj();
       }).catch((e) => {
         console.error("Vista 3D non disponibile", e);
@@ -548,6 +555,74 @@
       el.querySelectorAll("#trajView button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
       if (v === "3d") load3d();
       drawTraj();
+    }
+
+    // ---- mappa 3D: la pista intera con le altezze (trackmap3d.js, caricata la prima volta che si accende)
+    let mview = "2d", m3 = null, m3load = null, m3err = false;
+    const mapY = (() => {
+      const w = DR.filter((d) => d.T.y && d.T.n >= n);
+      if (!w.length) return null;
+      const y = new Float64Array(n);
+      for (let i = 0; i < n; i++) { let s = 0; for (const d of w) s += d.T.y[i]; y[i] = s / w.length; }
+      return y;
+    })();
+    function renderMap3d() {
+      if (!m3 || mview !== "3d") return;
+      const on = rt != null; // gli altri piloti solo in riproduzione, come sulla mappa 2D
+      m3.render({ dots: DR.map((d, k) => ({ f: fi(d), color: cssColor(d.c), show: k === 0 || on })) });
+    }
+    // colori dei microsettori e numeri delle curve, come nella mappa 2D
+    function paint3d() {
+      if (!m3) return;
+      const bg = m3.color(cssColor("var(--bg-2)")), gray = m3.color(cssColor("var(--line-2)"));
+      const cols = MS.map((m, i) => {
+        const c = m3.color(cssColor(col(gv(m))));
+        return sel === null || sel === i ? c : c.lerp(bg, 0.7);
+      });
+      const at = new Int32Array(n).fill(-1);
+      MS.forEach((m, i) => { for (let j = m.a; j < m.b && j < n; j++) at[j] = i; });
+      m3.setColors((i) => (at[i] >= 0 ? cols[at[i]] : gray));
+      m3.setLabels(MS.map((m, i) => (m.apex == null ? null : { i: m.apex, text: sel === i && m.real ? `${i + 1} · ${m.real}` : `${i + 1}`, on: sel === i })).filter(Boolean));
+      renderMap3d();
+    }
+    function mapNote() {
+      const note = document.getElementById("mapNote"), exb = document.getElementById("mapEx");
+      const on = mview === "3d";
+      note.style.display = on ? "" : "none";
+      exb.style.display = on && m3 && mapY && m3.drop > 0.5 ? "" : "none";
+      if (!on) return;
+      if (!m3) { note.textContent = m3err ? "3D non disponibile su questo dispositivo" : "caricamento 3D…"; return; }
+      exb.textContent = `altezze ×${m3.ex}`;
+      note.textContent = !mapY ? "pista piatta: giri registrati senza altezza" : `dislivello ${Math.round(m3.drop)} m${m3.ex > 1 ? ` · altezze esagerate ×${m3.ex}` : ""}`;
+    }
+    function loadMap3d() {
+      if (m3 || m3load) return;
+      m3load = import("./trackmap3d.js").then((m) => {
+        if (el._cmpGen !== gen) return;
+        const css = (v) => cssColor(`var(${v})`);
+        m3 = m.create(document.getElementById("cmpMap3d"), {
+          n, step, X: B.x, Z: B.z, Y: mapY,
+          colors: { base: css("--bg-2"), grid: css("--line"), shadow: "#000000", curtain: css("--muted"), text: css("--text"), muted: css("--muted"), halo: css("--bg") },
+        });
+        const prev = el._cmpDispose;
+        el._cmpDispose = () => { if (prev) prev(); m3.dispose(); };
+        paint3d();
+        mapNote();
+      }).catch((e) => {
+        console.error("Mappa 3D non disponibile", e);
+        m3err = true;
+        mapNote();
+      });
+    }
+    function setMapView(v) {
+      mview = v;
+      document.getElementById("cmpMap").style.display = v === "3d" ? "none" : "";
+      document.getElementById("cmpMap3d").style.display = v === "3d" ? "" : "none";
+      el.querySelector(".cmp-map").classList.toggle("is3d", v === "3d");
+      el.querySelectorAll("#mapView button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
+      try { localStorage.setItem("lmu-map-view", v); } catch (e) { /* niente memoria: si riparte dal 2D */ }
+      if (v === "3d") { loadMap3d(); renderMap3d(); }
+      mapNote();
     }
 
     function fitRange(a, b) {
@@ -920,6 +995,51 @@
       drawTraj();
     }));
     el.querySelectorAll("#trajView button").forEach((b) => b.addEventListener("click", () => setView3(b.dataset.v)));
+    el.querySelectorAll("#mapView button").forEach((b) => b.addEventListener("click", () => setMapView(b.dataset.v)));
+    document.getElementById("mapEx").addEventListener("click", () => {
+      if (!m3) return;
+      m3.setExag(m3.EXS[(m3.EXS.indexOf(m3.ex) + 1) % m3.EXS.length]);
+      mapNote();
+      renderMap3d();
+    });
+    // mappa 3D: trascinando si gira, la rotellina avvicina, un tocco sulla pista sposta il pallino
+    const cm3 = document.getElementById("cmpMap3d");
+    let md = null;
+    const touch = new Map(); // dita sulla mappa: con due si avvicina/allontana
+    const span = () => { const [p, q] = [...touch.values()]; return Math.hypot(p.x - q.x, p.y - q.y) || 1; };
+    cm3.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      cm3.setPointerCapture(e.pointerId);
+      touch.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touch.size === 2) { md = { pinch: span(), moved: true }; return; }
+      md = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, moved: false };
+    });
+    cm3.addEventListener("pointermove", (e) => {
+      if (touch.has(e.pointerId)) touch.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (!md || !m3) return;
+      if (md.pinch) {
+        if (touch.size < 2) return;
+        const d = span();
+        m3.zoomBy(md.pinch / d);
+        md.pinch = d;
+        renderMap3d();
+        return;
+      }
+      if (!md.moved && Math.hypot(e.clientX - md.x, e.clientY - md.y) < 4) return;
+      md.moved = true;
+      m3.orbit(e.clientX - md.lx, e.clientY - md.ly);
+      md.lx = e.clientX; md.ly = e.clientY;
+      renderMap3d();
+    });
+    cm3.addEventListener("pointerup", (e) => {
+      touch.delete(e.pointerId);
+      if (md && !md.moved && m3) { const i = m3.pick(e.clientX, e.clientY); if (i != null) hover(Math.min(n - 1, i), "drag"); }
+      if (!touch.size) md = null;
+    });
+    cm3.addEventListener("pointercancel", (e) => { touch.delete(e.pointerId); if (!touch.size) md = null; });
+    cm3.addEventListener("wheel", (e) => { if (!m3) return; e.preventDefault(); m3.zoomBy(Math.exp(e.deltaY * 0.0012)); renderMap3d(); }, { passive: false });
+    cm3.addEventListener("dblclick", () => { if (m3) { m3.reset(); renderMap3d(); } });
+    try { if (localStorage.getItem("lmu-map-view") === "3d") setMapView("3d"); } catch (e) { /* niente memoria */ }
     const togglePlay = () => (raf ? stopReplay() : startReplay());
     document.getElementById("trajPlay").addEventListener("click", togglePlay);
     const spdBtn = document.getElementById("trajSpd");
@@ -979,6 +1099,7 @@
       if (!document.body.contains(el) || !document.getElementById("cmpCharts")) return window.removeEventListener("resize", onResize);
       if (Math.abs(el.clientWidth - lastW) > 8) { lastW = el.clientWidth; drawCharts(); }
       if (view === "3d" && !raf) render3d();
+      if (mview === "3d" && !raf) renderMap3d();
     };
     window.addEventListener("resize", onResize);
   }
