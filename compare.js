@@ -40,9 +40,153 @@
       let yy = dv.getInt32(off, true);
       for (let i = 0; i < n; i++) { yy += dv.getInt16(off + 4 + i * 2, true); y[i] = yy / 10; }
       off += 4 + 2 * n;
-      if (dv.byteLength >= off + 4) { const w = dv.getFloat32(off, true); if (w >= 90 && w <= 2000) wheel = w; }
+      if (dv.byteLength >= off + 4) { const w = dv.getFloat32(off, true); if (w >= 90 && w <= 2000) wheel = w; off += 4; }
     }
-    return { n, step: row.step_m, t, speed, thr, brk, steer, gear, x, z, y, wheel };
+    // cordoli e bordi pista (tracker dal 30/11/2026): uint8 surface[n] (bit 0-3 ruota sul cordolo ant.sx, ant.dx,
+    // post.sx, post.dx; bit 4-7 fuori pista), int16 lateral[n] e edge[n] in decimetri (-32768 = manca)
+    let surf = null, lat = null, edge = null;
+    if (y && dv.byteLength >= off + 5 * n) {
+      surf = new Uint8Array(n); lat = new Float32Array(n); edge = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        surf[i] = dv.getUint8(off + i);
+        const a = dv.getInt16(off + n + i * 2, true), b = dv.getInt16(off + 3 * n + i * 2, true);
+        lat[i] = a === -32768 ? NaN : a / 10;
+        edge[i] = b === -32768 ? NaN : b / 10;
+      }
+    }
+    return { n, step: row.step_m, t, speed, thr, brk, steer, gear, x, z, y, wheel, surf, lat, edge };
+  }
+
+  // ---------------------------------------------------------------- bordi pista e cordoli
+  // La pista si disegna attorno alla linea di mezzo M tra i giri A e B. Per ogni punto: L e R = distanza
+  // (in metri, positiva = destra nel verso di marcia) dei due bordi da M; kL e kR = 1 dove c'è un cordolo.
+  // Giri vecchi (senza cordoli dal tracker): pista larga W fissa, real = false, cordoli da disegnare a stima.
+  // Giri nuovi: il bordo viene da mTrackEdge (distanza dal centro del gioco al bordo, dal lato dell'auto), il
+  // centro da mPathLateral; poi i bordi si spostano perché le ruote sul cordolo stiano sul cordolo, quelle
+  // fuori pista fuori, e le altre dentro la pista.
+  function trackEdges(n, step, A, B, Ts, W) {
+    const W2 = W / 2, HALF = 0.85; // metà carreggiata dell'auto (centro ruota)
+    const L = new Float32Array(n).fill(-W2), R = new Float32Array(n).fill(W2);
+    const kL = new Uint8Array(n), kR = new Uint8Array(n);
+    const S = Ts.filter((T) => T.surf && T.n >= n);
+    if (!S.length) return { L, R, kL, kR, real: false };
+    const mx = (i) => (A.x[i] + B.x[i]) / 2, mz = (i) => (A.z[i] + B.z[i]) / 2;
+    const closed = Math.hypot(mx(n - 1) - mx(0), mz(n - 1) - mz(0)) < step * 3;
+    const idx = (i) => (closed ? ((i % n) + n) % n : Math.max(0, Math.min(n - 1, i)));
+    // normale destra della linea di mezzo (x = est, z = nord)
+    const rx = new Float32Array(n), rz = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = idx(i - 2), b = idx(i + 2), fx = mx(b) - mx(a), fz = mz(b) - mz(a), l = Math.hypot(fx, fz) || 1;
+      rx[i] = fz / l; rz[i] = -fx / l;
+    }
+    const Q = S.map((T) => { const q = new Float32Array(n); for (let i = 0; i < n; i++) q[i] = (T.x[i] - mx(i)) * rx[i] + (T.z[i] - mz(i)) * rz[i]; return q; });
+    const ok = (v) => v === v; // non NaN
+    // media mobile (±w punti) che salta i buchi; poi i buchi si riempiono interpolando
+    const smooth = (v, w) => {
+      const o = new Float32Array(n).fill(NaN);
+      for (let i = 0; i < n; i++) {
+        let s = 0, c = 0;
+        for (let j = -w; j <= w; j++) { const k = closed ? idx(i + j) : i + j; if (k >= 0 && k < n && ok(v[k])) { s += v[k]; c++; } }
+        if (c) o[i] = s / c;
+      }
+      return o;
+    };
+    const fill = (v, def) => {
+      const good = []; for (let i = 0; i < n; i++) if (ok(v[i])) good.push(i);
+      if (!good.length) return v.fill(def);
+      for (let i = 0; i < n; i++) {
+        if (ok(v[i])) continue;
+        let p = good[good.length - 1], q = good[0];
+        for (const g of good) { if (g < i) p = g; else { q = g; break; } }
+        if (!closed && (p > i || q < i)) { v[i] = v[p > i ? q : p]; continue; }
+        const d1 = (i - p + n) % n, d2 = (q - i + n) % n;
+        v[i] = d1 + d2 ? v[p] + (v[q] - v[p]) * (d1 / (d1 + d2)) : v[p];
+      }
+      return v;
+    };
+
+    // verso di mPathLateral (il gioco non dice se positivo = destra): quello giusto dà un centro liscio,
+    // quello sbagliato raddoppia le serpentine dell'auto
+    const rough = (s) => {
+      let e = 0;
+      S.forEach((T, k) => {
+        for (let i = 1; i < n - 1; i++) {
+          if (!ok(T.lat[i - 1]) || !ok(T.lat[i]) || !ok(T.lat[i + 1])) continue;
+          const u = (j) => Q[k][j] - s * T.lat[j];
+          const d = u(i - 1) - 2 * u(i) + u(i + 1);
+          e += d * d;
+        }
+      });
+      return e;
+    };
+    const hasLat = S.some((T) => T.lat.some(ok));
+    const sgn = hasLat && rough(-1) < rough(1) ? -1 : 1;
+
+    // centro del gioco (cu) e bordi dal lato di ogni auto
+    const cs = new Float32Array(n).fill(NaN), eR = new Float32Array(n).fill(NaN), eL = new Float32Array(n).fill(NaN);
+    if (hasLat) {
+      const sum = new Float32Array(n), cnt = new Uint8Array(n);
+      S.forEach((T, k) => { for (let i = 0; i < n; i++) if (ok(T.lat[i])) { sum[i] += Q[k][i] - sgn * T.lat[i]; cnt[i]++; } });
+      for (let i = 0; i < n; i++) if (cnt[i]) cs[i] = sum[i] / cnt[i];
+    }
+    const cu = fill(smooth(cs, 4), 0);
+    if (hasLat) {
+      const sR = new Float32Array(n), nR = new Uint8Array(n), sL = new Float32Array(n), nL = new Uint8Array(n);
+      S.forEach((T) => {
+        for (let i = 0; i < n; i++) {
+          const e = Math.abs(T.edge[i]);
+          if (!ok(T.lat[i]) || !(e > 3 && e < 30)) continue;
+          if (sgn * T.lat[i] >= 0) { sR[i] += e; nR[i]++; } else { sL[i] += e; nL[i]++; }
+        }
+      });
+      // un bordo che nessuno ha visto si prende uguale all'altro (pista simmetrica rispetto al centro)
+      for (let i = 0; i < n; i++) {
+        const r = nR[i] ? sR[i] / nR[i] : NaN, l = nL[i] ? sL[i] / nL[i] : NaN;
+        eR[i] = ok(r) ? r : l; eL[i] = ok(l) ? l : r;
+      }
+    }
+    const hR = fill(smooth(eR, 3), W2), hL = fill(smooth(eL, 3), W2);
+    for (let i = 0; i < n; i++) { R[i] = cu[i] + hR[i]; L[i] = cu[i] - hL[i]; }
+
+    // correzioni dalle ruote: dR/dL = di quanto spostare il bordo in quel punto
+    const dR = new Float32Array(n), dL = new Float32Array(n);
+    const want = (d, i, v) => { if (Math.abs(v) > Math.abs(d[i])) d[i] = v; };
+    S.forEach((T, k) => {
+      for (let i = 0; i < n; i++) {
+        const q = Q[k][i], b = T.surf[i], kerb = b & 15, off = b >> 4;
+        if (kerb) {
+          // lato del cordolo: quello del bordo più vicino all'auto; se è in mezzo, quello delle ruote
+          const dc = q - (L[i] + R[i]) / 2;
+          const right = Math.abs(dc) > 1 ? dc > 0 : (kerb & 10) && !(kerb & 5);
+          const w = q + (right ? HALF : -HALF); // ruota esterna, sul cordolo
+          if (right) { kR[i] = 1; if (w > R[i] + 0.7 || w < R[i] - 0.9) want(dR, i, w - 0.2 - R[i]); }
+          else { kL[i] = 1; if (w < L[i] - 0.7 || w > L[i] + 0.9) want(dL, i, w + 0.2 - L[i]); }
+        } else if (off) {
+          const right = (off & 10) && !(off & 5) ? true : (off & 5) && !(off & 10) ? false : q > (L[i] + R[i]) / 2;
+          const w = q + (right ? HALF : -HALF);
+          if (right && w < R[i] + 0.3) want(dR, i, w - 0.3 - R[i]);
+          if (!right && w > L[i] - 0.3) want(dL, i, w + 0.3 - L[i]);
+        } else {
+          // tutte le ruote sull'asfalto: l'auto deve stare dentro
+          if (q + HALF + 0.3 > R[i] + dR[i]) want(dR, i, q + HALF + 0.3 - R[i]);
+          if (q - HALF - 0.3 < L[i] + dL[i]) want(dL, i, q - HALF - 0.3 - L[i]);
+        }
+      }
+    });
+    // la correzione si allarga di qualche punto (20 m) per non fare gradini nel bordo
+    const spread = (d) => {
+      const o = new Float32Array(n);
+      for (let i = 0; i < n; i++) for (let j = -4; j <= 4; j++) {
+        const k = idx(i + j), v = d[k] * (1 - Math.abs(j) / 5);
+        if (Math.abs(v) > Math.abs(o[i])) o[i] = v;
+      }
+      return o;
+    };
+    const sR = spread(dR), sL = spread(dL);
+    for (let i = 0; i < n; i++) { R[i] += sR[i]; L[i] += sL[i]; if (R[i] - L[i] < 6) { const c = (L[i] + R[i]) / 2; L[i] = c - 3; R[i] = c + 3; } }
+    // i cordoli sono più lunghi del tratto in cui ci si passa sopra: ±10 m
+    const grow = (m) => { const o = new Uint8Array(n); for (let i = 0; i < n; i++) if (m[i]) for (let j = -2; j <= 2; j++) o[idx(i + j)] = 1; return o; };
+    return { L, R, kL: grow(kL), kR: grow(kR), real: true, rx, rz };
   }
 
   // ---------------------------------------------------------------- microsettori
@@ -236,6 +380,7 @@
     // traiettoria: vista ingrandita in metri (X = x, Y = -z), linea di mezzo tra i due giri per la fascia della pista
     const TW = 400, TH = 300, TRACK_W = 13;
     const midX = (i) => (A.x[i] + B.x[i]) / 2, midY = (i) => -(A.z[i] + B.z[i]) / 2;
+    const TE = trackEdges(n, step, A, B, DR.map((d) => d.T), TRACK_W);
     let tv = { cx: 0, cy: 0, w: 160 }, tmode = "drv";
     const ZOOMS = [10, 15, 20, 30, 50, 80, 120, 160, 240, 360, 540, 800]; // larghezza della vista in metri
     const circ = (a, b) => { const d = Math.abs(a - b); return Math.min(d, n - d); };
@@ -332,6 +477,28 @@
     }
 
     // ---- traiettoria
+    // pista con i bordi e i cordoli veri (giri registrati dal tracker del 30/11/2026)
+    function realTrack(pts2) {
+      const ex = (o) => (i) => midX(i) + TE.rx[i] * o[i], ey = (o) => (i) => midY(i) - TE.rz[i] * o[i];
+      const at = (o, d) => { const v = new Float32Array(n); for (let i = 0; i < n; i++) v[i] = o[i] + d; return v; };
+      const lx = ex(TE.L), ly = ey(TE.L), qx = ex(TE.R), qy = ey(TE.R);
+      let back = "";
+      for (let i = n - 1; i >= 0; i--) back += qx(i).toFixed(2) + "," + qy(i).toFixed(2) + " ";
+      let s = `<polygon points="${pts2(lx, ly, 0, n - 1)}${back}" fill="var(--surface-2)" stroke="var(--line-2)" stroke-width="0.8" stroke-linejoin="round"/>`;
+      // cordoli: striscia bianca e rossa larga 1,2 m a cavallo del bordo
+      for (const [o, k, d] of [[TE.L, TE.kL, 0.15], [TE.R, TE.kR, -0.15]]) {
+        const c = at(o, d), cx = ex(c), cy = ey(c);
+        for (let a = 0; a < n; a++) {
+          if (!k[a] || (a > 0 && k[a - 1])) continue;
+          let b = a; while (b + 1 < n && k[b + 1]) b++;
+          const p = pts2(cx, cy, Math.max(0, a - 1), Math.min(n - 1, b + 1));
+          s += `<polyline points="${p}" fill="none" stroke="#f2f2f2" stroke-width="1.2"/><polyline points="${p}" fill="none" stroke="#d8202a" stroke-width="1.2" stroke-dasharray="1.2 1.2"/>`;
+          a = b;
+        }
+      }
+      return s;
+    }
+    const edgeNote = TE.real ? "bordi e cordoli dal gioco" : "bordi pista indicativi";
     function drawTraj() {
       const pts2 = (fx, fy, a, b) => {
         let s = "";
@@ -340,9 +507,9 @@
       };
       const ax = (i) => A.x[i], ay = (i) => -A.z[i], bx = (i) => B.x[i], by = (i) => -B.z[i];
       const ln = `fill="none" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"`;
-      let s = `<polyline points="${pts2(midX, midY, 0, n - 1)}" fill="none" stroke="var(--line-2)" stroke-width="${TRACK_W + 0.8}" stroke-linejoin="round"/>
-        <polyline points="${pts2(midX, midY, 0, n - 1)}" fill="none" stroke="var(--surface-2)" stroke-width="${TRACK_W}" stroke-linejoin="round"/>
-        <rect x="${(midX(0) - 0.6).toFixed(2)}" y="${(midY(0) - TRACK_W / 2).toFixed(2)}" width="1.2" height="${TRACK_W}" fill="var(--text)" opacity="0.6"
+      let s = TE.real ? realTrack(pts2) : `<polyline points="${pts2(midX, midY, 0, n - 1)}" fill="none" stroke="var(--line-2)" stroke-width="${TRACK_W + 0.8}" stroke-linejoin="round"/>
+        <polyline points="${pts2(midX, midY, 0, n - 1)}" fill="none" stroke="var(--surface-2)" stroke-width="${TRACK_W}" stroke-linejoin="round"/>`;
+      s += `<rect x="${(midX(0) - 0.6).toFixed(2)}" y="${(midY(0) - TRACK_W / 2).toFixed(2)}" width="1.2" height="${TRACK_W}" fill="var(--text)" opacity="0.6"
           transform="rotate(${((Math.atan2(midY(1) - midY(0), midX(1) - midX(0)) * 180) / Math.PI).toFixed(1)} ${midX(0).toFixed(2)} ${midY(0).toFixed(2)})"/>`;
       if (tmode === "drv") {
         for (const d of XD) s += `<polyline points="${pts2((i) => d.T.x[i], (i) => -d.T.z[i], 0, n - 1)}" stroke="${d.c}" stroke-width="2" ${ln}/>`;
@@ -371,7 +538,7 @@
       document.getElementById("trajLeg").innerHTML = (tmode === "drv"
         ? `<span><i class="sw me"></i>${esc(me.nick)}</span><span><i class="sw ref"></i>${esc(ref.nick)}</span>${xLeg()}`
         : `<span><i class="sq" style="background:var(--green)"></i>gas pieno</span><span><i class="sq" style="background:#e8ecf3"></i>rilascio / parziale</span><span><i class="sq" style="background:var(--red)"></i>freno</span><span>${view === "3d" ? "" : `linea piena ${esc(me.nick)}, tratteggio ${esc(ref.nick)}${XD.length ? `, puntini ${XD.map((d) => esc(d.nick)).join(" / ")}` : ""}`}</span>`) +
-        `<span class="traj-note">${v3err ? "3D non disponibile su questo dispositivo · " : ""}${view === "3d" ? (!v3 ? "caricamento 3D…" : hasY ? "bordi pista indicativi · altezza dal gioco" : "pista piatta: giri registrati senza altezza") : "bordi pista indicativi"}</span>`;
+        `<span class="traj-note">${v3err ? "3D non disponibile su questo dispositivo · " : ""}${view === "3d" ? (!v3 ? "caricamento 3D…" : hasY ? `${edgeNote} · altezza dal gioco` : "pista piatta: giri registrati senza altezza") : edgeNote}</span>`;
       setView(tv.cx, tv.cy, tv.w);
       placeDots();
     }
@@ -534,7 +701,7 @@
       v3load = import("./view3d.js").then((m) => {
         if (el._cmpGen !== gen) return;
         v3 = m.create(document.getElementById("cmp3d"), {
-          n, step, A, B, trackW: TRACK_W,
+          n, step, A, B, trackW: TRACK_W, edges: TE,
           drivers: DR.map((d) => ({ T: d.T, color: cssColor(d.c), nick: d.nick })),
           colors: { sky: cssColor("var(--bg-2)"), ground: "#1c2a22", road: "#3a3f48", green: cssColor("var(--green)"), red: cssColor("var(--red)") },
         });
