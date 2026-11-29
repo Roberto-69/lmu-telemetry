@@ -6,9 +6,9 @@ const WHEEL_R = 0.36;
 const PI = Math.PI;
 const wrap = (a) => ((((a + PI) % (2 * PI)) + 2 * PI) % (2 * PI)) - PI;
 
-/** cfg: { n, step, A, B, drivers: [{ T, color, nick }], trackW, colors: { sky, ground, road, edge, green, red } } */
+/** cfg: { n, step, A, B, drivers: [{ T, color, nick }], trackW, edges (trackEdges di compare.js), colors: { sky, ground, road, edge, green, red } } */
 export function create(canvas, cfg) {
-  const { n, step, A, B, drivers, trackW, colors } = cfg;
+  const { n, step, A, B, drivers, trackW, edges, colors } = cfg;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   renderer.shadowMap.enabled = true;
@@ -52,14 +52,15 @@ export function create(canvas, cfg) {
   // punto a distanza o (positiva = destra) dalla linea di mezzo, alzato di dy
   const P = (i, o, dy, out) => { out.push(mE(i) + fn[i] * o - cE, Y[i] + dy, -(mN(i) - fe[i] * o - cN)); };
 
-  // striscia lungo la pista tra le distanze o1 e o2; keep(i) sceglie i pezzi; v = metri / vDiv
+  // striscia lungo la pista tra le distanze o1 e o2 (numeri o funzioni del punto); keep(i) sceglie i pezzi; v = metri / vDiv
   function strip(o1, o2, dy, vDiv, keep) {
     const pos = [], uv = [];
+    const f1 = typeof o1 === "function" ? o1 : () => o1, f2 = typeof o2 === "function" ? o2 : () => o2;
     for (let i = 0; i < segs; i++) {
       if (keep && !keep(i)) continue;
       const j = idx(i + 1), v0 = (i * step) / vDiv, v1 = ((i + 1) * step) / vDiv;
-      P(i, o1, dy, pos); P(i, o2, dy, pos); P(j, o2, dy, pos);
-      P(i, o1, dy, pos); P(j, o2, dy, pos); P(j, o1, dy, pos);
+      P(i, f1(i), dy, pos); P(i, f2(i), dy, pos); P(j, f2(j), dy, pos);
+      P(i, f1(i), dy, pos); P(j, f2(j), dy, pos); P(j, f1(j), dy, pos);
       uv.push(0, v0, 1, v0, 1, v1, 0, v0, 1, v1, 0, v1);
     }
     const g = new THREE.BufferGeometry();
@@ -80,6 +81,10 @@ export function create(canvas, cfg) {
     return t;
   };
   const W2 = trackW / 2;
+  // bordi: veri se i giri hanno i cordoli dal tracker, se no pista larga trackW
+  const real = edges && edges.real;
+  const eL = real ? (i) => edges.L[i] : () => -W2, eR = real ? (i) => edges.R[i] : () => W2;
+  const off = (e, d) => (i) => e(i) + d;
   const add = (geo, mat, shadow) => { const m = new THREE.Mesh(geo, mat); m.receiveShadow = !!shadow; scene.add(m); return m; };
 
   // asfalto con una grana leggera
@@ -92,14 +97,15 @@ export function create(canvas, cfg) {
     }
   });
   asphalt.repeat.set(3, 1);
-  add(strip(-W2, W2, 0, 12), new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }), true);
+  add(strip(eL, eR, 0, 12), new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }), true);
 
   // linee bianche ai bordi
   const lineMat = new THREE.MeshStandardMaterial({ color: 0xd9dde5, roughness: 0.7, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  add(strip(-W2 + 0.15, -W2 + 0.4, 0.01, 4), lineMat, true);
-  add(strip(W2 - 0.4, W2 - 0.15, 0.01, 4), lineMat, true);
+  add(strip(off(eL, 0.15), off(eL, 0.4), 0.01, 4), lineMat, true);
+  add(strip(off(eR, -0.4), off(eR, -0.15), 0.01, 4), lineMat, true);
 
-  // cordoli bianchi e rossi dove la pista gira (almeno ~10° in 40 m)
+  // cordoli bianchi e rossi: dove ci sono passate sopra le ruote (giri nuovi) o, a stima, dove la pista gira
+  // (almeno ~10° in 40 m). Quelli veri stanno a cavallo del bordo, così la ruota che ci passa sopra è sul cordolo
   const corner = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const a = idx(i - 4), b = idx(i + 4);
@@ -108,13 +114,19 @@ export function create(canvas, cfg) {
   const kerbOn = (i) => { for (let j = -2; j <= 2; j++) if (corner[idx(i + j)]) return true; return false; };
   const kerbTex = canvasTex(4, 2, (g) => { g.fillStyle = "#d8202a"; g.fillRect(0, 0, 4, 1); g.fillStyle = "#f2f2f2"; g.fillRect(0, 1, 4, 1); }, true);
   const kerbMat = new THREE.MeshStandardMaterial({ map: kerbTex, roughness: 0.6, side: THREE.DoubleSide });
-  add(strip(-W2 - 1.1, -W2, 0.03, 2, kerbOn), kerbMat, true);
-  add(strip(W2, W2 + 1.1, 0.03, 2, kerbOn), kerbMat, true);
+  if (real) {
+    const on = (k) => (i) => k[i] && k[idx(i + 1)];
+    add(strip(off(eL, -0.9), off(eL, 0.5), 0.03, 2, on(edges.kL)), kerbMat, true);
+    add(strip(off(eR, -0.5), off(eR, 0.9), 0.03, 2, on(edges.kR)), kerbMat, true);
+  } else {
+    add(strip(-W2 - 1.1, -W2, 0.03, 2, kerbOn), kerbMat, true);
+    add(strip(W2, W2 + 1.1, 0.03, 2, kerbOn), kerbMat, true);
+  }
 
   // erba ai lati (segue l'altezza della pista) e terreno piatto sotto, per l'orizzonte
   const grass = new THREE.MeshStandardMaterial({ color: colors.ground, roughness: 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
-  add(strip(-W2 - 26, -W2 - 1.1, -0.05, 10), grass, true);
-  add(strip(W2 + 1.1, W2 + 26, -0.05, 10), grass, true);
+  add(strip(real ? off(eL, -26) : -W2 - 26, real ? off(eL, -0.02) : -W2 - 1.1, -0.05, 10), grass, true);
+  add(strip(real ? off(eR, 0.02) : W2 + 1.1, real ? off(eR, 26) : W2 + 26, -0.05, 10), grass, true);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000), new THREE.MeshStandardMaterial({ color: colors.ground, roughness: 1 }));
   ground.rotation.x = -PI / 2;
   ground.position.y = yMin - 1.5;
@@ -125,7 +137,7 @@ export function create(canvas, cfg) {
     const pos = [];
     const f2 = 1.4; // metri
     const pt = (o, a) => [mE(0) + fn[0] * o + fe[0] * a - cE, Y[0] + 0.02, -(mN(0) - fe[0] * o + fn[0] * a - cN)];
-    for (const v of [pt(-W2, 0), pt(W2, 0), pt(W2, f2), pt(-W2, 0), pt(W2, f2), pt(-W2, f2)]) pos.push(...v);
+    for (const v of [pt(eL(0), 0), pt(eR(0), 0), pt(eR(0), f2), pt(eL(0), 0), pt(eR(0), f2), pt(eL(0), f2)]) pos.push(...v);
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2));
