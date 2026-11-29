@@ -538,7 +538,7 @@
       document.getElementById("trajLeg").innerHTML = (tmode === "drv"
         ? `<span><i class="sw me"></i>${esc(me.nick)}</span><span><i class="sw ref"></i>${esc(ref.nick)}</span>${xLeg()}`
         : `<span><i class="sq" style="background:var(--green)"></i>gas pieno</span><span><i class="sq" style="background:#e8ecf3"></i>rilascio / parziale</span><span><i class="sq" style="background:var(--red)"></i>freno</span><span>${view === "3d" ? "" : `linea piena ${esc(me.nick)}, tratteggio ${esc(ref.nick)}${XD.length ? `, puntini ${XD.map((d) => esc(d.nick)).join(" / ")}` : ""}`}</span>`) +
-        `<span class="traj-note">${v3err ? "3D non disponibile su questo dispositivo · " : ""}${view === "3d" ? (!v3 ? "caricamento 3D…" : hasY ? `${edgeNote} · altezza dal gioco` : "pista piatta: giri registrati senza altezza") : edgeNote}</span>`;
+        `<span class="traj-note">${v3err ? "3D non disponibile su questo dispositivo · " : ""}${view === "3d" ? (!v3 ? "caricamento 3D…" : `${hasY ? `${edgeNote} · altezza dal gioco` : "pista piatta: giri registrati senza altezza"} · paesaggio di fantasia`) : edgeNote}</span>`;
       setView(tv.cx, tv.cy, tv.w);
       placeDots();
     }
@@ -703,7 +703,7 @@
         v3 = m.create(document.getElementById("cmp3d"), {
           n, step, A, B, trackW: TRACK_W, edges: TE,
           drivers: DR.map((d) => ({ T: d.T, color: cssColor(d.c), nick: d.nick })),
-          colors: { sky: cssColor("var(--bg-2)"), ground: "#1c2a22", road: "#3a3f48", green: cssColor("var(--green)"), red: cssColor("var(--red)") },
+          colors: { green: cssColor("var(--green)"), red: cssColor("var(--red)") },
         });
         const prev = el._cmpDispose;
         el._cmpDispose = () => { if (prev) prev(); v3.dispose(); };
