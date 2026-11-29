@@ -570,6 +570,13 @@
       if (!m3 || mview !== "3d") return;
       const on = rt != null; // gli altri piloti solo in riproduzione, come sulla mappa 2D
       m3.render({ dots: DR.map((d, k) => ({ f: fi(d), color: cssColor(d.c), show: k === 0 || on })) });
+      mapNote();
+    }
+    // altezza della macchina (il tuo pallino) sopra il punto più basso della pista
+    const mapYMin = mapY ? mapY.reduce((a, b) => Math.min(a, b), Infinity) : 0;
+    function carHeight() {
+      const f = Math.max(0, Math.min(n - 1, fi(DR[0]))), i = Math.floor(f), j = Math.min(n - 1, i + 1);
+      return mapY[i] + (mapY[j] - mapY[i]) * (f - i) - mapYMin;
     }
     // colori dei microsettori e numeri delle curve, come nella mappa 2D
     function paint3d() {
@@ -593,7 +600,7 @@
       if (!on) return;
       if (!m3) { note.textContent = m3err ? "3D non disponibile su questo dispositivo" : "caricamento 3D…"; return; }
       exb.textContent = `altezze ×${m3.ex}`;
-      note.textContent = !mapY ? "pista piatta: giri registrati senza altezza" : `dislivello ${Math.round(m3.drop)} m${m3.ex > 1 ? ` · altezze esagerate ×${m3.ex}` : ""}`;
+      note.textContent = !mapY ? "pista piatta: giri registrati senza altezza" : `dislivello ${Math.round(m3.drop)} m · macchina a ${Math.round(carHeight())} m${m3.ex > 1 ? ` · altezze esagerate ×${m3.ex}` : ""}`;
     }
     function loadMap3d() {
       if (m3 || m3load) return;
