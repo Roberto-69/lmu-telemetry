@@ -411,7 +411,24 @@ select, .reset input {
 .sw.me { background: var(--accent); }
 .sw.ref { background: var(--purple); }
 .sq { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
-.cmp-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 0.9fr); gap: 14px; align-items: start; }
+.cmp-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 0.9fr); grid-template-areas: "map traj ms" "eng eng ms"; gap: 14px; align-items: start; }
+.cmp-map { grid-area: map; } .cmp-traj { grid-area: traj; } .cmp-ms { grid-area: ms; } .cmp-eng { grid-area: eng; min-width: 0; }
+/* ingegnere: riassunto per pilota, poi le curve dalla più costosa */
+#cmpEng { padding: 10px 12px 12px; display: grid; gap: 10px; max-height: 460px; overflow-y: auto; }
+.eng-sum { display: grid; gap: 4px; font-size: 13px; color: var(--muted); padding: 2px 2px 10px; border-bottom: 1px solid var(--line); }
+.eng-sum p, .eng-note { margin: 0; }
+.eng-sum b { color: var(--text); }
+.eng-note { color: var(--faint); font-size: 12px; }
+.eng-c { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; background: var(--bg-2); }
+.eng-c:hover, .eng-c.on { border-color: var(--line-2); background: var(--surface-2); }
+.eng-h { display: flex; align-items: center; gap: 8px; font-weight: 700; margin-bottom: 8px; }
+.eng-w { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.eng-w b { color: var(--red); font-family: var(--mono); }
+.eng-c ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 7px; }
+.eng-c li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; font-size: 13px; line-height: 1.4; }
+.eng-t { color: var(--faint); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; padding-top: 2px; }
+.eng-c em { display: block; font-style: normal; color: var(--green); margin-top: 2px; }
+@media (max-width: 520px) { .eng-c li { grid-template-columns: minmax(0, 1fr); gap: 1px; } }
 .cmp-map { padding: 10px; display: flex; align-items: center; gap: 8px; }
 .cmp-map svg { flex: 1 1 0; min-width: 0; width: 100%; height: auto; max-height: 70vh; display: block; touch-action: none; cursor: pointer; user-select: none; }
 .cmp-steps { display: flex; flex-direction: column; justify-content: center; gap: 10px; flex: none; padding-left: 18px; align-self: stretch; } /* fascia attorno alle frecce: lì un tocco non arriva alla mappa */
@@ -425,7 +442,7 @@ select, .reset input {
 /* dati dei piloti fissi nell'angolo della traiettoria: non coprono i pallini, che stanno al centro */
 .traj-data {
   position: absolute; top: 8px; left: 8px; pointer-events: none;
-  display: grid; grid-template-columns: 8px auto auto auto auto; gap: 3px 10px; align-items: center;
+  display: grid; grid-template-columns: 8px auto auto auto auto auto; gap: 3px 10px; align-items: center;
   background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
   font-family: var(--mono); font-size: 13px; color: var(--text);
 }
@@ -433,8 +450,16 @@ select, .reset input {
 .traj-data b { font-family: var(--sans); font-size: 14px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .traj-data span { text-align: right; }
 .traj-data small { color: var(--muted); font-size: 10px; }
-@media (max-width: 520px) { .traj-data { font-size: 11px; gap: 2px 7px; padding: 4px 7px; } .traj-data b { font-size: 12px; max-width: 90px; } }
-.traj-tools { display: flex; align-items: center; gap: 6px; }
+.td-w { display: inline-flex; align-items: center; gap: 6px; }
+.td-w svg { width: 32px; height: 32px; margin: 0 -2px; flex: none; }
+.td-w em { font-style: normal; color: var(--text); min-width: 52px; text-align: right; }
+@media (max-width: 520px) { .traj-data { font-size: 11px; gap: 2px 7px; padding: 4px 7px; } .traj-data b { font-size: 12px; max-width: 90px; } .td-w svg { width: 27px; height: 27px; margin: 0 -2px; } .td-w em { min-width: 42px; } }
+.traj-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cmp-traj canvas { width: 100%; aspect-ratio: 4 / 3; display: block; touch-action: none; cursor: grab; background: var(--bg-2); }
+.cmp-traj canvas:active { cursor: grabbing; }
+.pbtn { min-width: 34px; height: 26px; border: 1px solid var(--line-2); border-radius: 8px; background: none; color: var(--text); font-size: 12px; font-weight: 700; cursor: pointer; }
+.pbtn.on { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.zbtn.spd { width: auto; padding: 0 7px; font-size: 12px; }
 .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
 .seg button { background: none; border: 0; color: var(--muted); padding: 4px 9px; font-size: 12px; font-weight: 700; cursor: pointer; }
 .seg button.on { background: var(--surface-2); color: var(--text); }
@@ -503,7 +528,7 @@ select, .reset input {
 
 /* computer: le tre schede alla stessa altezza, la mappa riempie la sua, i microsettori scorrono dentro */
 @media (min-width: 1201px) {
-  .cmp-top { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 0.8fr); align-items: stretch; }
+  .cmp-top { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 0.8fr); grid-template-areas: "map traj ms" "eng eng ms"; align-items: stretch; }
   .cmp-map { align-items: stretch; }
   .cmp-map svg { min-height: 0; max-height: none; contain: size; } /* l'altezza la danno le altre schede, non la forma della pista */
   .cmp-ms { display: flex; flex-direction: column; }
@@ -511,11 +536,11 @@ select, .reset input {
   .cmp-ms .ms { grid-template-columns: minmax(74px, 1.4fr) minmax(30px, 1fr) 56px; gap: 8px; }
 }
 @media (max-width: 1200px) {
-  .cmp-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .cmp-ms { grid-column: 1 / -1; }
+  .cmp-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "map traj" "ms eng"; }
+  #cmpEng { max-height: 420px; }
 }
 @media (max-width: 900px) {
-  .cmp-top { grid-template-columns: minmax(0, 1fr); }
+  .cmp-top { grid-template-columns: minmax(0, 1fr); grid-template-areas: "map" "traj" "ms" "eng"; }
   .cmp-head { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .cmp-pick { grid-column: 1 / -1; }
 }
