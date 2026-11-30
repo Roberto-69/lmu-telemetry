@@ -6,7 +6,7 @@ import * as THREE from "./vendor/three.module.min.js";
 
 const PI = Math.PI;
 
-/** cfg: { n, step, X, Z, Y (null = pista piatta), colors: { base, grid, shadow, curtain, text, halo } } */
+/** cfg: { n, closed (la pista si chiude ad anello), X, Z, Y (null = pista piatta), colors: { base, grid, shadow, curtain, text, halo } } */
 export function create(canvas, cfg) {
   const { n, X, Z, Y, colors } = cfg;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -32,7 +32,7 @@ export function create(canvas, cfg) {
   const auto = drop > 0.5 ? EXS.reduce((b, e) => (Math.abs(Math.log((drop * e) / (S * 0.06))) < Math.abs(Math.log((drop * b) / (S * 0.06))) ? e : b), 1) : 1;
   let ex = auto;
 
-  const closed = Math.hypot(X[n - 1] - X[0], Z[n - 1] - Z[0]) < cfg.step * 3;
+  const closed = cfg.closed;
   const idx = (i) => (closed ? ((i % n) + n) % n : Math.max(0, Math.min(n - 1, i)));
   const segs = closed ? n : n - 1;
   const fe = new Float32Array(n), fn = new Float32Array(n);
@@ -84,6 +84,26 @@ export function create(canvas, cfg) {
   const shadow = new THREE.Mesh(shadowGeo, new THREE.MeshBasicMaterial({ color: colors.shadow, side: THREE.DoubleSide, transparent: true, opacity: 0.6, depthWrite: false }));
   curtain.renderOrder = 1;
   scene.add(edge, ribbon, curtain, shadow);
+
+  // traguardo: fascia a scacchi di traverso alla pista (si rifà con l'esagerazione)
+  const finGeo = new THREE.BufferGeometry();
+  {
+    const col = [];
+    for (let c = 0; c < 8; c++) for (let r = 0; r < 2; r++) for (let v = 0; v < 6; v++) { const k = (c + r) % 2 ? 0.02 : 1; col.push(k, k, k); }
+    finGeo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  }
+  scene.add(new THREE.Mesh(finGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })));
+  function buildFinish() {
+    const p = [], half = RW * 1.15, q = (2 * half) / 8, h = H(0) + S * 0.001;
+    const pt = (o, a) => p.push(X[0] + fn[0] * o + fe[0] * a - cE, h, -(Z[0] - fe[0] * o + fn[0] * a - cN));
+    for (let c = 0; c < 8; c++) for (let r = 0; r < 2; r++) {
+      const o = -half + c * q, a = (r - 1) * q;
+      pt(o, a); pt(o + q, a); pt(o + q, a + q); pt(o, a); pt(o + q, a + q); pt(o, a + q);
+    }
+    finGeo.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
+    finGeo.computeBoundingSphere();
+  }
+  buildFinish();
 
   // piano con la griglia (un quadretto ogni 100 m)
   const half = Math.ceil((S * 0.62) / 100) * 100;
@@ -137,7 +157,18 @@ export function create(canvas, cfg) {
     });
     placeLabels();
   }
+  // bandierina a scacchi piantata sul traguardo
+  const flag = sprite(spriteTex(96, 112, (g) => {
+    g.fillStyle = colors.text; g.fillRect(6, 4, 7, 106);
+    for (let x = 0; x < 5; x++) for (let y = 0; y < 4; y++) { g.fillStyle = (x + y) % 2 ? "#111" : "#f4f4f4"; g.fillRect(13 + x * 15, 6 + y * 15, 15, 15); }
+    g.lineWidth = 3; g.strokeStyle = colors.halo; g.strokeRect(13, 6, 75, 60);
+  }), 96, 112, 6);
+  flag.center.set(0.1, 0); // l'asta poggia sul traguardo
+  flag.userData.k = 1.9;
   function placeLabels() {
+    const p0 = [];
+    P(0, 0, H(0), p0);
+    flag.position.set(p0[0], p0[1], p0[2]);
     for (const s of labels) {
       const i = s.userData.i, p = [];
       P(i, 0, H(i), p);
@@ -182,12 +213,13 @@ export function create(canvas, cfg) {
   function setExag(e) {
     ex = e;
     buildShape();
+    buildFinish();
     placeLabels();
     fitKey = "";
   }
 
-  const lerp = (a, f) => { const i = Math.floor(f), j = Math.min(n - 1, i + 1); return a[i] + (a[j] - a[i]) * (f - i); };
-  const Hf = (f) => { const i = Math.floor(f), j = Math.min(n - 1, i + 1); return H(i) + (H(j) - H(i)) * (f - i); };
+  const lerp = (a, f) => { const i = Math.min(n - 1, Math.floor(f)), j = idx(i + 1); return a[i] + (a[j] - a[i]) * (f - i); };
+  const Hf = (f) => { const i = Math.min(n - 1, Math.floor(f)), j = idx(i + 1); return H(i) + (H(j) - H(i)) * (f - i); };
 
   function put(D) {
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -254,7 +286,7 @@ export function create(canvas, cfg) {
 
     // grandezza degli sprite in pixel, uguale a ogni zoom e su ogni schermo
     const px = (2 * Math.tan(fov / 2)) / h;
-    for (const sp2 of [...labels, ...dots]) {
+    for (const sp2 of [...labels, flag, ...dots]) {
       const [sw, sh] = sp2.userData.size, hp = (dots.includes(sp2) ? 14 : 15) * (sp2.userData.k || 1); // pallini 14 px, scritte ~15 px
       sp2.scale.set(hp * (sw / sh) * px, hp * px, 1);
     }
