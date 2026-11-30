@@ -1,6 +1,7 @@
 // Vista 3D della riproduzione (three.js, caricato solo quando si apre il 3D).
 // Coordinate del gioco: x = est, z = nord, y = alto. In three.js diventano (x, y, -z), centrate sulla pista.
 import * as THREE from "./vendor/three.module.min.js";
+import { createFans } from "./fans3d.js";
 
 const WHEEL_R = 0.36;
 const PI = Math.PI;
@@ -790,16 +791,17 @@ export function create(canvas, cfg) {
   // dietro il guard-rail, in un punto a caso che cambia ogni volta che si apre il 3D
   const fans = (() => {
     // posti buoni: pista dritta, guard-rail davanti, spazio dietro, lontano dal traguardo; si preferisce dove si va piano
-    const spots = [];
+    const all = [];
     for (const s of SIDES) for (let i = 8; i < n - 8; i++) {
       if (Math.min(i, n - i) * step < 150) continue;
       let ok = true;
       for (let j = -4; j <= 4 && ok; j++) { const k = idx(i + j); ok = s.bar[k] > 3.2 && s.lim[k] - s.bar[k] > 2 && Math.abs(curvS[k]) < 0.14 && Math.abs(s.bar[k] - s.bar[i]) < 0.7; }
       if (!ok) continue;
-      const o = s.f(i) + s.sg * (s.bar[i] + 5);
+      const o = s.f(i) + s.sg * (s.bar[i] + 7);
       if (nearD(E(i, o), N(i, o)) < Math.min(38, Math.abs(o)) * 0.9) continue; // dietro non c'è un altro pezzo di pista
-      spots.push({ s, i, v: B.speed[i] });
+      all.push({ s, i, v: B.speed[i], lit: -s.sg * (fn[i] * SUN.x + fe[i] * SUN.z) > 0.2 });
     }
+    const spots = all.some((p) => p.lit) ? all.filter((p) => p.lit) : all; // col sole in faccia
     if (!spots.length) return null;
     spots.sort((a, b) => a.v - b.v);
     const { s, i } = spots[Math.floor(Math.random() * Math.ceil(spots.length * 0.4))];
@@ -820,18 +822,16 @@ export function create(canvas, cfg) {
       o.setAttribute("color", new THREE.Float32BufferAttribute(c, 3));
       return o;
     };
-    const ball = (x, y, z, rx, ry = rx, rz = rx) => new THREE.SphereGeometry(1, 16, 12).scale(rx, ry, rz).translate(x, y, z);
-    const dome = (x, y, z, r, h) => new THREE.SphereGeometry(1, 18, 8, 0, 2 * PI, 0, PI / 2).scale(r, h, r).translate(x, y, z);
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, envMapIntensity: 0.45, side: THREE.DoubleSide });
-    const INK = 0x14161a, EYE = 0xfafafa, TEETH = 0xfdf8ea;
 
     const root = new THREE.Group(), o0 = s.f(i) + s.sg * (s.bar[i] + 1.1);
     root.position.set(E(i, o0), Y[i], -N(i, o0));
+    root.scale.setScalar(1.7); // più grandi del vero: si devono vedere passando in velocità
     root.rotation.y = Math.atan2(fn[i], fe[i]) + (s.sg > 0 ? PI : 0); // in locale: x lungo la pista, z verso la pista
     const put = (geo, m = mat, parent = root) => { const q = new THREE.Mesh(geo, m); q.castShadow = q.receiveShadow = true; parent.add(q); return q; };
 
     // tribunetta di legno a due gradoni
-    const TW = 11, wood = 0x9a7446;
+    const TW = 11.4, wood = 0x9a7446;
     put(join([
       [box(TW, 3.4, 1.4, 0, 0.5 - 1.7, -0.7), 0x7a5a35], [box(TW + 0.1, 0.08, 1.44, 0, 0.52, -0.7), wood],
       [box(TW, 4.2, 1.6, 0, 1.2 - 2.1, -2.2), 0x6d5030], [box(TW + 0.1, 0.08, 1.64, 0, 1.22, -2.2), wood],
@@ -849,96 +849,16 @@ export function create(canvas, cfg) {
     });
     put(new THREE.PlaneGeometry(TW, (TW * bh) / bw).translate(0, 5.5, -2.82), new THREE.MeshStandardMaterial({ map: ban, roughness: 0.9, side: THREE.DoubleSide }));
 
-    const hue = (k) => drivers[k % drivers.length].color; // cappellini e sciarpe nei colori dei piloti
-    const eyes = (x, y, z, r) => both((k) => [[ball(k * x, y, z, r), EYE], [ball(k * x * 0.92, y, z + r * 0.72, r * 0.5), INK], [ball(k * x * 0.92 + r * 0.16, y + r * 0.2, z + r * 1.13, r * 0.15), EYE]]).flat();
-
-    // gorilla: pelo grigio ardesia, faccione chiaro, berretto con la visiera e sciarpa a righe
-    function gorilla(c1, c2) {
-      const fur = [0x3d434c, 0x4a4642, 0x353c4a][Math.floor(Q() * 3)], skin = 0x9a938c;
-      const scarf = [];
-      for (let k = 0; k < 12; k++) scarf.push([new THREE.TorusGeometry(0.31, 0.085, 8, 3, (2 * PI) / 12).rotateX(PI / 2).rotateY((k * 2 * PI) / 12).translate(0, 1.43, 0.03), k % 2 ? c1 : "#f2efe6"]);
-      for (let k = 0; k < 4; k++) scarf.push([box(0.17, 0.12, 0.05, 0.16, 1.3 - k * 0.12, 0.42 - Math.abs(k - 1) * 0.015), k % 2 ? c1 : "#f2efe6"]);
-      const body = join([
-        [ball(0, 1.02, 0, 0.56, 0.58, 0.42), fur], [ball(0, 1.28, -0.02, 0.6, 0.3, 0.38), fur], [ball(0, 0.98, 0.2, 0.4, 0.42, 0.26), 0x757068],
-        ...both((k) => [[ball(k * 0.28, 0.4, 0, 0.23, 0.36, 0.25), fur], [ball(k * 0.31, 0.1, 0.12, 0.19, 0.1, 0.29), skin], [ball(k * 0.36, 1.74, 0, 0.07, 0.1, 0.06), skin]]).flat(),
-        [ball(0, 1.74, 0, 0.35, 0.36, 0.33), fur], [ball(0, 1.75, 0.2, 0.26, 0.2, 0.15), skin],
-        [ball(0, 1.6, 0.26, 0.24, 0.17, 0.19), skin], // muso
-        [ball(0, 1.56, 0.4, 0.15, 0.085, 0.06), 0x5a1d22], [ball(0, 1.6, 0.425, 0.12, 0.025, 0.04), TEETH], // sorriso aperto
-        ...both((k) => [ball(k * 0.045, 1.675, 0.42, 0.028, 0.02, 0.03), INK]),
-        ...eyes(0.115, 1.8, 0.3, 0.072),
-        [dome(0, 1.9, -0.01, 0.37, 0.27), c1], [ball(0, 1.91, 0.36, 0.26, 0.028, 0.24), c2], [ball(0, 2.17, -0.01, 0.035), c2],
-        ...scarf,
-      ]);
-      const arm = join([[ball(0, 0.24, 0, 0.17, 0.36, 0.17), fur], [ball(0, 0.68, 0.02, 0.16, 0.32, 0.16), fur], [ball(0, 1.0, 0.03, 0.15, 0.15, 0.13), skin]]);
-      return { body, arm, ax: 0.5, ay: 1.36, h: 1.0 };
-    }
-    // scimmia: pelo chiaro, orecchie tonde, coda a ricciolo e berretto con l'elica
-    function monkey(c1, c2) {
-      const fur = [0xb99a63, 0x8f9299, 0xc7a57c][Math.floor(Q() * 3)], skin = 0xf0d9bd;
-      const tail = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, 0.45, -0.18], [0.1, 0.3, -0.5], [0.32, 0.62, -0.62], [0.36, 0.98, -0.5], [0.18, 1.06, -0.44], [0.16, 0.9, -0.44]].map((a) => new THREE.Vector3(...a))), 24, 0.04, 7);
-      const body = join([
-        [ball(0, 0.62, 0, 0.25, 0.33, 0.2), fur], [ball(0, 0.6, 0.1, 0.18, 0.24, 0.13), skin], [tail, fur],
-        ...both((k) => [[ball(k * 0.13, 0.25, 0, 0.1, 0.25, 0.11), fur], [ball(k * 0.15, 0.06, 0.07, 0.1, 0.06, 0.16), skin], [ball(k * 0.33, 1.2, 0, 0.13, 0.14, 0.05), fur], [ball(k * 0.34, 1.2, 0.03, 0.085, 0.095, 0.04), skin]]).flat(),
-        [ball(0, 1.17, 0, 0.28, 0.27, 0.25), fur],
-        ...both((k) => [ball(k * 0.09, 1.22, 0.16, 0.12, 0.13, 0.1), skin]), [ball(0, 1.08, 0.18, 0.18, 0.12, 0.13), skin],
-        [ball(0, 1.05, 0.28, 0.1, 0.06, 0.045), 0x7a2730], [ball(0, 1.035, 0.305, 0.06, 0.025, 0.03), 0xe98a92], [ball(0, 1.135, 0.305, 0.03, 0.022, 0.02), 0x6b4a3a],
-        ...eyes(0.09, 1.24, 0.22, 0.062),
-        // berretto a spicchi: due colori
-        ...[0, 1, 2, 3, 4, 5].map((k) => [new THREE.SphereGeometry(1, 5, 8, (k * PI) / 3, PI / 3, 0, PI / 2).scale(0.285, 0.22, 0.265).translate(0, 1.27, -0.01), k % 2 ? c1 : c2]),
-        [new THREE.CylinderGeometry(0.012, 0.012, 0.1, 6).translate(0, 1.53, -0.01), INK],
-      ]);
-      const arm = join([[ball(0, 0.17, 0, 0.07, 0.24, 0.07), fur], [ball(0, 0.45, 0.01, 0.065, 0.2, 0.065), fur], [ball(0, 0.65, 0.02, 0.08, 0.08, 0.07), skin]]);
-      const prop = join([...both((k) => [ball(k * 0.13, 0, 0, 0.13, 0.015, 0.04), k > 0 ? 0xe23b3b : 0x2f7de1]), [ball(0, 0, 0, 0.03), INK]]);
-      return { body, arm, prop, ax: 0.22, ay: 0.82, h: 0.8 };
-    }
-    // bandierina da sventolare
-    const wave = new THREE.PlaneGeometry(0.75, 0.5, 8, 1).translate(0.4, 0, 0);
-    for (let k = 0, p = wave.attributes.position; k < p.count; k++) p.setZ(k, Math.sin(p.getX(k) * 8) * 0.05);
-    wave.computeVertexNormals();
-    const pole = new THREE.CylinderGeometry(0.02, 0.02, 1.1, 6);
-
-    const all = [];
-    const addFan = (make, x, y, z, k) => {
-      const c1 = hue(k), c2 = k % 2 ? "#f6f1df" : "#20242b", f = make(c1, c2), g = new THREE.Group();
-      g.position.set(x, y, z);
-      g.rotation.y = (Q() - 0.5) * 0.5;
-      const size = 0.92 + Q() * 0.16;
-      g.scale.setScalar(size);
-      put(f.body, mat, g);
-      const arms = [1, -1].map((sd) => { const a = put(f.arm, mat, g); a.position.set(sd * f.ax, f.ay, 0); return a; });
-      let prop = null;
-      if (f.prop) { prop = put(f.prop, mat, g); prop.position.set(0, 1.58, -0.01); }
-      if (k % 3 === 0) { // qualcuno ha la bandiera in mano
-        const yh = f.h * 1.02 + (f.prop ? -0.15 : 0);
-        put(join([[pole.clone().translate(0, yh + 0.35, 0.04), 0xdad6cc], [wave.clone().translate(0, yh + 0.62, 0.04), c1]]), mat, arms[0]);
-      }
-      root.add(g);
-      all.push({ g, arms, prop, y, ph: Q() * 6.28, sp: 4.5 + Q() * 3, jump: f.prop ? 0.28 : 0.14, kind: Math.floor(Q() * 3) });
-    };
-    for (let k = 0; k < 5; k++) addFan(gorilla, -4.2 + k * 2.1 + (Q() - 0.5) * 0.3, 1.26, -2.15, k);
-    for (let k = 0; k < 6; k++) addFan(monkey, -4.6 + k * 1.84 + (Q() - 0.5) * 0.3, 0.56, -0.75, k + 1);
+    const crew = createFans({ canvasTex, rows: [[0.56, -0.75], [1.26, -2.2]], rnd: Q, look: s.sg * 0.6 });
+    root.add(crew.group);
     scene.add(root);
     canvas.dataset.fans = i; // punto della pista dove stanno (utile per le prove)
 
-    // tifo: saltelli, braccia che si agitano, eliche che girano. Va avanti solo mentre la riproduzione è in moto
-    let time = 0;
+    // si muovono solo mentre la riproduzione è in moto
     function move(dt, eye) {
       const dist = eye.distanceTo(root.position);
-      root.visible = dist < 900;
-      if (dist > 350) return;
-      time += dt;
-      for (const f of all) {
-        const w = time * f.sp + f.ph, up = Math.abs(Math.sin(w));
-        f.g.position.y = f.y + up * f.jump;
-        f.g.rotation.z = Math.sin(w * 0.5) * 0.06;
-        f.arms.forEach((a, k) => {
-          const sd = k ? -1 : 1;
-          // ola, pugni al cielo a turno, oppure saluto
-          const t = f.kind === 0 ? 0.55 + 0.4 * Math.sin(w) : f.kind === 1 ? 0.35 + 0.55 * Math.max(0, Math.sin(w + k * PI)) : 0.5 + 0.3 * Math.sin(w * 1.6 + k);
-          a.rotation.set(f.kind === 1 ? 0.25 : 0, 0, -sd * t);
-        });
-        if (f.prop) f.prop.rotation.y = time * 14 + f.ph;
-      }
+      root.visible = dist < 600;
+      crew.update(dt, dist);
     }
     return { move };
   })();
