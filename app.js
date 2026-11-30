@@ -314,6 +314,11 @@
       if (!rows.length) throw new Error("telemetria mancante");
       return window.LMU_COMPARE.decode(rows[0]);
     },
+    // usura gomme dei giri (id → 4 percentuali): manca nei giri vecchi
+    async wear(ids) {
+      const rows = await api(`v_laps?select=id,tyre_wear&id=in.(${ids.map(enc).join(",")})`);
+      return new Map(rows.map((l) => [String(l.id), wearList(l)]));
+    },
     async setup(r) {
       const rows = await api(`lap_setups?select=file_name,content&lap_id=eq.${r.lapId}`);
       if (!rows.length) throw new Error("setup mancante");
@@ -366,6 +371,9 @@
     },
     async trace(r) {
       return window.LMU_DEMO.trace({ track_id: r.track_id, driver_id: r.driver_id, car_id: r.car_id, length_m: r.lap.length, best: r.best });
+    },
+    async wear(ids) {
+      return new Map((demoLaps || []).filter((l) => ids.includes(l.id)).map((l) => [String(l.id), wearList(l)]));
     },
     async reset() {
       return { ok: false, error: "demo" };
@@ -1454,26 +1462,28 @@
     const group = peers.filter((x) => x.cls === r.cls && !shown.has(x.key)).slice(0, 20);
     const groupP = Promise.allSettled(group.map(getTrace));
     const lapsP = source().laps(r).catch(() => []);
-    let A, B, E, G, myLaps;
+    const wearP = source().wear([r, ref, ...extra].map((x) => x.lapId).filter((x) => x != null)).catch(() => new Map());
+    let A, B, E, G, myLaps, WR;
     try {
       [A, B, ...E] = await Promise.all([getTrace(r), getTrace(ref), ...extra.map(getTrace)]);
-      [G, myLaps] = await Promise.all([groupP, lapsP]);
+      [G, myLaps, WR] = await Promise.all([groupP, lapsP, wearP]);
     } catch (e) {
       const unsupported = typeof DecompressionStream === "undefined";
       document.getElementById("cmp").innerHTML = `<div class="empty" style="padding:40px"><p>${unsupported ? "Questo browser è troppo vecchio per leggere la telemetria: aggiorna Chrome o Safari." : "Telemetria non disponibile. Controlla la connessione e riprova."}</p></div>`;
       return;
     }
     if (state.view !== v) return;
+    const carOf = (x) => ({ car: x.car, cls: x.cls, wear: WR.get(String(x.lapId)) || null });
     window.LMU_COMPARE.render(document.getElementById("cmp"),
-      { trace: A, nick: r.nick, lap: r.best },
-      { trace: B, nick: ref.nick, lap: ref.best },
+      { trace: A, nick: r.nick, lap: r.best, ...carOf(r) },
+      { trace: B, nick: ref.nick, lap: ref.best, ...carOf(ref) },
       {
         refKey: ref.key,
         track: r.track,
         refIsRecord: Math.abs(ref.best - classRec) < 0.0005 && ref.cls === r.cls,
         others: (r.own && !peers.includes(r.own) ? [r.own, ...peers] : peers).map((p) => ({ key: p.key, label: `${p.nick}${p === r.own ? " (suo migliore)" : ""} · ${p.car} · ${fmtLap(p.best)}` })),
-        extra: extra.map((x, i) => ({ trace: E[i], nick: x.nick, lap: x.best, key: x.key })),
-        group: group.map((x, i) => G[i].status === "fulfilled" ? { trace: G[i].value, nick: x.nick } : null).filter(Boolean),
+        extra: extra.map((x, i) => ({ trace: E[i], nick: x.nick, lap: x.best, key: x.key, ...carOf(x) })),
+        group: group.map((x, i) => G[i].status === "fulfilled" ? { trace: G[i].value, nick: x.nick, car: x.car, cls: x.cls } : null).filter(Boolean),
         maxExtra: MAX_EXTRA,
         onPickOther: (k) => go(k, extra.map((x) => x.key).filter((x) => x !== k)),
         onSetExtra: (keys) => go(ref.key, keys),
