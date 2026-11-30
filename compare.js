@@ -57,6 +57,30 @@
     return { n, step: row.step_m, t, speed, thr, brk, steer, gear, x, z, y, wheel, surf, lat, edge };
   }
 
+  // ---------------------------------------------------------------- giro chiuso
+  // La traccia si ferma qualche metro prima del traguardo (0-11 m nei giri veri) e all'arrivo l'auto non è mai
+  // nello stesso punto della partenza: per disegnare la pista ad anello l'ultimo punto deve portare dritto al primo.
+  // Restituisce una copia di x, z, y con il salto (di lato, e in altezza) diviso tra gli ultimi e i primi ~200 m.
+  // Solo per disegno e riproduzione: tempi, velocità e confronti usano sempre i dati originali.
+  function closeLap(T, n) {
+    const x = Float64Array.from(T.x.subarray(0, n)), z = Float64Array.from(T.z.subarray(0, n)), y = T.y ? Float64Array.from(T.y.subarray(0, n)) : null;
+    const gx = x[0] - x[n - 1], gz = z[0] - z[n - 1];
+    const closed = n > 20 && Math.hypot(gx, gz) < 60; // più lontano di così non è un giro completo: resta aperto
+    if (closed) {
+      const hx = x[n - 1] - x[n - 4] + x[3] - x[0], hz = z[n - 1] - z[n - 4] + z[3] - z[0], l = Math.hypot(hx, hz) || 1;
+      const along = Math.max(2, (gx * hx + gz * hz) / l); // avanti almeno 2 m, se no la pista si ripiega
+      const ex = gx - (hx / l) * along, ez = gz - (hz / l) * along, ey = y ? y[0] - y[n - 1] : 0;
+      const K = Math.min(40, n >> 2);
+      for (let j = 0; j < K; j++) {
+        const u = 1 - j / K, w = (u * u * (3 - 2 * u)) / 2;
+        x[n - 1 - j] += ex * w; z[n - 1 - j] += ez * w;
+        x[j] -= ex * w; z[j] -= ez * w;
+        if (y) { y[n - 1 - j] += ey * w; y[j] -= ey * w; }
+      }
+    }
+    return { x, z, y, closed };
+  }
+
   // ---------------------------------------------------------------- bordi pista e cordoli
   // La pista si disegna attorno alla linea di mezzo M tra i giri A e B. Per ogni punto: L e R = distanza
   // (in metri, positiva = destra nel verso di marcia) dei due bordi da M; kL e kR = 1 dove c'è un cordolo.
@@ -64,14 +88,14 @@
   // Giri nuovi: il bordo viene da mTrackEdge (distanza dal centro del gioco al bordo, dal lato dell'auto), il
   // centro da mPathLateral; poi i bordi si spostano perché le ruote sul cordolo stiano sul cordolo, quelle
   // fuori pista fuori, e le altre dentro la pista.
-  function trackEdges(n, step, A, B, Ts, W) {
+  // M: linea di mezzo già chiusa ad anello (closeLap)
+  function trackEdges(n, M, Ts, W) {
     const W2 = W / 2, HALF = 0.85; // metà carreggiata dell'auto (centro ruota)
     const L = new Float32Array(n).fill(-W2), R = new Float32Array(n).fill(W2);
     const kL = new Uint8Array(n), kR = new Uint8Array(n);
     const S = Ts.filter((T) => T.surf && T.n >= n);
     if (!S.length) return { L, R, kL, kR, real: false };
-    const mx = (i) => (A.x[i] + B.x[i]) / 2, mz = (i) => (A.z[i] + B.z[i]) / 2;
-    const closed = Math.hypot(mx(n - 1) - mx(0), mz(n - 1) - mz(0)) < step * 3;
+    const mx = (i) => M.x[i], mz = (i) => M.z[i], closed = M.closed;
     const idx = (i) => (closed ? ((i % n) + n) % n : Math.max(0, Math.min(n - 1, i)));
     // normale destra della linea di mezzo (x = est, z = nord)
     const rx = new Float32Array(n), rz = new Float32Array(n);
@@ -320,13 +344,23 @@
     const extra = opts.extra || [];
     // tutti i piloti mostrati: tu, il riferimento, gli altri. Il distacco di ognuno è rispetto al riferimento
     const DR = [
-      { T: A, nick: me.nick, c: "var(--accent)" },
-      { T: B, nick: ref.nick, c: "var(--purple)" },
+      { T: A, nick: me.nick, c: "var(--accent)", lap: me.lap },
+      { T: B, nick: ref.nick, c: "var(--purple)", lap: ref.lap },
       ...extra.map((e, j) => ({ T: e.trace, nick: e.nick, c: XC[j % XC.length], lap: e.lap, key: e.key })),
     ];
     const XD = DR.slice(2);
     const n = Math.min(...DR.map((d) => d.T.n));
     const step = B.step;
+    // posizioni chiuse ad anello: P di ogni pilota, MID = linea di mezzo tra te e il riferimento
+    DR.forEach((d) => (d.P = closeLap(d.T, n)));
+    const PA = DR[0].P, PB = DR[1].P;
+    const MID = closeLap({ x: Float64Array.from({ length: n }, (_, i) => (A.x[i] + B.x[i]) / 2), z: Float64Array.from({ length: n }, (_, i) => (A.z[i] + B.z[i]) / 2) }, n);
+    const loop = MID.closed && DR.every((d) => d.P.closed);
+    // durata del giro per la riproduzione: il tempo ufficiale copre anche i metri tra l'ultimo punto e il traguardo
+    DR.forEach((d) => {
+      const t = d.T.t[n - 1] - d.T.t[0], g = Math.hypot(d.P.x[0] - d.P.x[n - 1], d.P.z[0] - d.P.z[n - 1]) / Math.max(5, d.T.speed[n - 1] / 3.6);
+      d.lt = d.lap > t + 0.002 && d.lap < t + Math.max(1, g * 4) ? d.lap : t + g;
+    });
     const D = new Float64Array(n);
     for (let i = 0; i < n; i++) D[i] = A.t[i] - B.t[i];
     const MS = microsectors(B, n);
@@ -363,13 +397,14 @@
     const k = 400 / Math.max(1, mxx - mnx, mxz - mnz);
     const MW = Math.round((mxx - mnx) * k + 2 * pad), MH = Math.round((mxz - mnz) * k + 2 * pad);
     const ox = pad, oy = pad;
-    const mx = (i) => ox + (B.x[i] - mnx) * k;
-    const my = (i) => oy + (mxz - B.z[i]) * k;
+    const mx = (i) => ox + (PB.x[i] - mnx) * k;
+    const my = (i) => oy + (mxz - PB.z[i]) * k;
     const pts = (a, b) => {
       const s = [];
       const every = Math.max(1, Math.floor((b - a) / 200));
       for (let i = a; i <= b; i += every) s.push(mx(i).toFixed(1) + "," + my(i).toFixed(1));
       s.push(mx(b).toFixed(1) + "," + my(b).toFixed(1));
+      if (loop && b === n - 1) s.push(mx(0).toFixed(1) + "," + my(0).toFixed(1)); // chiude l'anello
       return s.join(" ");
     };
 
@@ -379,8 +414,8 @@
 
     // traiettoria: vista ingrandita in metri (X = x, Y = -z), linea di mezzo tra i due giri per la fascia della pista
     const TW = 400, TH = 300, TRACK_W = 13;
-    const midX = (i) => (A.x[i] + B.x[i]) / 2, midY = (i) => -(A.z[i] + B.z[i]) / 2;
-    const TE = trackEdges(n, step, A, B, DR.map((d) => d.T), TRACK_W);
+    const midX = (i) => MID.x[i], midY = (i) => -MID.z[i];
+    const TE = trackEdges(n, MID, DR.map((d) => d.T), TRACK_W);
     let tv = { cx: 0, cy: 0, w: 160 }, tmode = "drv";
     const ZOOMS = [10, 15, 20, 30, 50, 80, 120, 160, 240, 360, 540, 800]; // larghezza della vista in metri
     const circ = (a, b) => { const d = Math.abs(a - b); return Math.min(d, n - d); };
@@ -482,7 +517,7 @@
       const ex = (o) => (i) => midX(i) + TE.rx[i] * o[i], ey = (o) => (i) => midY(i) - TE.rz[i] * o[i];
       const at = (o, d) => { const v = new Float32Array(n); for (let i = 0; i < n; i++) v[i] = o[i] + d; return v; };
       const lx = ex(TE.L), ly = ey(TE.L), qx = ex(TE.R), qy = ey(TE.R);
-      let back = "";
+      let back = loop ? qx(0).toFixed(2) + "," + qy(0).toFixed(2) + " " : "";
       for (let i = n - 1; i >= 0; i--) back += qx(i).toFixed(2) + "," + qy(i).toFixed(2) + " ";
       let s = `<polygon points="${pts2(lx, ly, 0, n - 1)}${back}" fill="var(--surface-2)" stroke="var(--line-2)" stroke-width="0.8" stroke-linejoin="round"/>`;
       // cordoli: striscia bianca e rossa larga 1,2 m a cavallo del bordo
@@ -503,16 +538,17 @@
       const pts2 = (fx, fy, a, b) => {
         let s = "";
         for (let i = a; i <= b; i++) s += fx(i).toFixed(2) + "," + fy(i).toFixed(2) + " ";
+        if (loop && b === n - 1) s += fx(0).toFixed(2) + "," + fy(0).toFixed(2) + " "; // chiude l'anello
         return s;
       };
-      const ax = (i) => A.x[i], ay = (i) => -A.z[i], bx = (i) => B.x[i], by = (i) => -B.z[i];
+      const ax = (i) => PA.x[i], ay = (i) => -PA.z[i], bx = (i) => PB.x[i], by = (i) => -PB.z[i];
       const ln = `fill="none" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"`;
       let s = TE.real ? realTrack(pts2) : `<polyline points="${pts2(midX, midY, 0, n - 1)}" fill="none" stroke="var(--line-2)" stroke-width="${TRACK_W + 0.8}" stroke-linejoin="round"/>
         <polyline points="${pts2(midX, midY, 0, n - 1)}" fill="none" stroke="var(--surface-2)" stroke-width="${TRACK_W}" stroke-linejoin="round"/>`;
       s += `<rect x="${(midX(0) - 0.6).toFixed(2)}" y="${(midY(0) - TRACK_W / 2).toFixed(2)}" width="1.2" height="${TRACK_W}" fill="var(--text)" opacity="0.6"
           transform="rotate(${((Math.atan2(midY(1) - midY(0), midX(1) - midX(0)) * 180) / Math.PI).toFixed(1)} ${midX(0).toFixed(2)} ${midY(0).toFixed(2)})"/>`;
       if (tmode === "drv") {
-        for (const d of XD) s += `<polyline points="${pts2((i) => d.T.x[i], (i) => -d.T.z[i], 0, n - 1)}" stroke="${d.c}" stroke-width="2" ${ln}/>`;
+        for (const d of XD) s += `<polyline points="${pts2((i) => d.P.x[i], (i) => -d.P.z[i], 0, n - 1)}" stroke="${d.c}" stroke-width="2" ${ln}/>`;
         s += `<polyline points="${pts2(bx, by, 0, n - 1)}" stroke="var(--purple)" stroke-width="2.4" ${ln}/>
           <polyline points="${pts2(ax, ay, 0, n - 1)}" stroke="var(--accent)" stroke-width="2.4" ${ln}/>`;
       } else {
@@ -529,7 +565,7 @@
           return out;
         };
         // tu linea piena, il riferimento tratteggiato, gli altri piloti a puntini (sotto a tutti)
-        for (const d of XD) s += runs(d.T, (i) => d.T.x[i], (i) => -d.T.z[i], `stroke-width="1.8" stroke-dasharray="1.5 3.5"`);
+        for (const d of XD) s += runs(d.T, (i) => d.P.x[i], (i) => -d.P.z[i], `stroke-width="1.8" stroke-dasharray="1.5 3.5"`);
         s += runs(B, bx, by, `stroke-width="2" stroke-dasharray="5 4"`) + runs(A, ax, ay, `stroke-width="2.6"`);
       }
       // pallini (il tuo sopra a tutti); nomi e dati stanno fissi nel riquadro a lato
@@ -600,10 +636,12 @@
       if (!boxRows) buildBox();
       if (!boxRows) return;
       DR.forEach((d, k) => {
-        const f = fi(d), ci = Math.round(f), row = boxRows[k];
+        const f = fi(d), row = boxRows[k];
+        let ci = Math.round(f), lp = rt == null ? 0 : where(d).lap;
+        if (ci >= n) { ci = 0; lp++; } // sul traguardo
         let dd;
         if (rt == null) dd = k === 1 ? -D[cur] : d.T.t[cur] - B.t[cur]; // il riferimento si confronta con te
-        else { const R = k === 1 ? A : B; dd = (d.T.t[ci] - d.T.t[rc0]) - (R.t[ci] - R.t[rc0]); } // distacco accumulato dalla partenza
+        else { const r = DR[k === 1 ? 0 : 1], R = r.T; dd = (d.T.t[ci] - d.T.t[rc0] + lp * d.lt) - (R.t[ci] - R.t[rc0] + lp * r.lt); } // distacco accumulato dalla partenza, giri compresi
         setTxt(row.g, `${dd >= 0 ? "+" : "−"}${Math.abs(dd).toFixed(3)}`);
         row.g.style.color = col(dd);
         setTxt(row.r, gearTxt(d.T.gear[ci]));
@@ -624,7 +662,7 @@
       set("cmpDot", mxf(f0), myf(f0));
       DR.forEach((d, k) => {
         const f = fi(d);
-        if (view === "2d") set("trajD" + k, lerpA(d.T.x, f), -lerpA(d.T.z, f));
+        if (view === "2d") set("trajD" + k, lerpA(d.P.x, f), -lerpA(d.P.z, f));
         const m = k && document.getElementById("mapD" + k);
         if (m) { const on = rt != null; if ((m.style.display !== "none") !== on) m.style.display = on ? "" : "none"; if (on) set("mapD" + k, mxf(f), myf(f)); }
       });
@@ -637,14 +675,16 @@
     const center = () => {
       if (rt == null) return setView(midX(cur), midY(cur), tv.w);
       const f = fi(DR[0]);
-      setView(lerpA(A.x, f), -lerpA(A.z, f), tv.w);
+      setView(lerpA(PA.x, f), -lerpA(PA.z, f), tv.w);
     };
 
-    // ---- riproduzione: le auto partono insieme dal punto del pallino e vanno ognuna col suo tempo vero
+    // ---- riproduzione: le auto partono insieme dal punto del pallino e vanno ognuna col suo tempo vero.
+    // Sul giro intero non si ferma: passato il traguardo si ricomincia. Con una curva scelta finisce in fondo alla curva
     let rt = null, rc0 = 0, raf = 0, rlast = 0, rspd = 1;
     const SPDS = [0.5, 1, 2, 4];
-    const lerpA = (a, f) => { const i = Math.floor(f), j = Math.min(n - 1, i + 1); return a[i] + (a[j] - a[i]) * (f - i); };
-    const mxf = (f) => ox + (lerpA(B.x, f) - mnx) * k, myf = (f) => oy + (mxz - lerpA(B.z, f)) * k;
+    // f tra n-1 e n = i metri tra l'ultimo punto e il traguardo
+    const lerpA = (a, f) => { const i = Math.min(n - 1, Math.floor(f)), j = i + 1 < n ? i + 1 : loop ? 0 : n - 1; return a[i] + (a[j] - a[i]) * (f - i); };
+    const mxf = (f) => ox + (lerpA(PB.x, f) - mnx) * k, myf = (f) => oy + (mxz - lerpA(PB.z, f)) * k;
     // indice (con la virgola) dove si trova il pilota quando il suo tempo sul giro è tm
     function idxAt(T, tm) {
       const t = T.t;
@@ -654,7 +694,15 @@
       while (hi - lo > 1) { const m = (lo + hi) >> 1; if (t[m] <= tm) lo = m; else hi = m; }
       return lo + (tm - t[lo]) / Math.max(1e-6, t[hi] - t[lo]);
     }
-    const fi = (d) => (rt == null ? cur : idxAt(d.T, d.T.t[rc0] + rt));
+    // dove si trova il pilota: indice (con la virgola) e giri completati
+    const looping = () => loop && sel === null;
+    function where(d) {
+      const t = d.T.t;
+      if (!looping()) return { f: idxAt(d.T, t[rc0] + rt), lap: 0 };
+      const tm = t[rc0] - t[0] + rt, lap = Math.floor(tm / d.lt), u = tm - lap * d.lt, end = t[n - 1] - t[0];
+      return { f: u > end ? n - 1 + Math.min(0.9999, (u - end) / (d.lt - end)) : idxAt(d.T, t[0] + u), lap };
+    }
+    const fi = (d) => (rt == null ? cur : where(d).f);
     const rEnd = () => (sel !== null ? r1 : n - 1);
     function playBtn() {
       const b = document.getElementById("trajPlay");
@@ -665,8 +713,8 @@
     }
     function startReplay() {
       const end = rEnd();
-      if (rt == null) { rc0 = cur < end - 2 ? cur : sel !== null ? r0 : 0; rt = 0; }
-      else if (DR.every((d) => fi(d) >= end - 0.01)) rt = 0; // finita: si riparte dallo stesso punto
+      if (rt == null) { rc0 = looping() || cur < end - 2 ? cur : sel !== null ? r0 : 0; rt = 0; }
+      else if (!looping() && DR.every((d) => fi(d) >= end - 0.01)) rt = 0; // finita: si riparte dallo stesso punto
       rlast = performance.now();
       raf = requestAnimationFrame(tick);
       playBtn();
@@ -680,11 +728,11 @@
       rlast = now;
       rt += dt * rspd;
       const end = rEnd();
-      const i = Math.max(0, Math.min(end, Math.round(fi(DR[0]))));
+      const ri = Math.round(fi(DR[0])), i = looping() ? ri % n : Math.max(0, Math.min(end, ri));
       if (i !== cur) { cur = i; cursorUi(i); }
-      if (view === "2d") { const f = fi(DR[0]); setView(lerpA(A.x, f), -lerpA(A.z, f), tv.w, true); }
+      if (view === "2d") { const f = fi(DR[0]); setView(lerpA(PA.x, f), -lerpA(PA.z, f), tv.w, true); }
       placeDots(dt);
-      if (DR.every((d) => fi(d) >= end - 0.01)) { raf = 0; playBtn(); return; }
+      if (!looping() && DR.every((d) => fi(d) >= end - 0.01)) { raf = 0; playBtn(); return; }
       raf = requestAnimationFrame(tick);
     }
 
@@ -701,8 +749,8 @@
       v3load = import("./view3d.js").then((m) => {
         if (el._cmpGen !== gen) return;
         v3 = m.create(document.getElementById("cmp3d"), {
-          n, step, A, B, trackW: TRACK_W, edges: TE,
-          drivers: DR.map((d) => ({ T: d.T, color: cssColor(d.c), nick: d.nick })),
+          n, step, A, B, mid: MID, loop, trackW: TRACK_W, edges: TE,
+          drivers: DR.map((d) => ({ T: d.T, P: d.P, color: cssColor(d.c), nick: d.nick })),
           colors: { green: cssColor("var(--green)"), red: cssColor("var(--red)") },
         });
         const prev = el._cmpDispose;
@@ -727,10 +775,10 @@
     // ---- mappa 3D: la pista intera con le altezze (trackmap3d.js, caricata la prima volta che si accende)
     let mview = "2d", m3 = null, m3load = null, m3err = false;
     const mapY = (() => {
-      const w = DR.filter((d) => d.T.y && d.T.n >= n);
+      const w = DR.filter((d) => d.P.y);
       if (!w.length) return null;
       const y = new Float64Array(n);
-      for (let i = 0; i < n; i++) { let s = 0; for (const d of w) s += d.T.y[i]; y[i] = s / w.length; }
+      for (let i = 0; i < n; i++) { let s = 0; for (const d of w) s += d.P.y[i]; y[i] = s / w.length; }
       return y;
     })();
     function renderMap3d() {
@@ -742,8 +790,7 @@
     // altezza della macchina (il tuo pallino) sopra il punto più basso della pista
     const mapYMin = mapY ? mapY.reduce((a, b) => Math.min(a, b), Infinity) : 0;
     function carHeight() {
-      const f = Math.max(0, Math.min(n - 1, fi(DR[0]))), i = Math.floor(f), j = Math.min(n - 1, i + 1);
-      return mapY[i] + (mapY[j] - mapY[i]) * (f - i) - mapYMin;
+      return lerpA(mapY, fi(DR[0])) - mapYMin;
     }
     // colori dei microsettori e numeri delle curve, come nella mappa 2D
     function paint3d() {
@@ -775,7 +822,7 @@
         if (el._cmpGen !== gen) return;
         const css = (v) => cssColor(`var(${v})`);
         m3 = m.create(document.getElementById("cmpMap3d"), {
-          n, step, X: B.x, Z: B.z, Y: mapY,
+          n, closed: loop, X: PB.x, Z: PB.z, Y: mapY,
           colors: { base: css("--bg-2"), grid: css("--line"), shadow: "#000000", curtain: css("--muted"), text: css("--text"), muted: css("--muted"), halo: css("--bg") },
         });
         const prev = el._cmpDispose;
