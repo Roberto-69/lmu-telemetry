@@ -1502,13 +1502,11 @@
         <div class="home-sub">I tempi del gruppo</div>
         <div class="home-games">
           <a class="game-btn lmu" href="#lmu">
-            <span class="g-tag">LMU</span>
-            <span class="g-name">Le Mans Ultimate</span>
+            <img class="g-logo" src="icons/logo-lmu.png" alt="Le Mans Ultimate" width="526" height="119">
             <span class="g-meta">${esc(lmuMeta)}</span>
           </a>
           <a class="game-btn f1" href="#f1">
-            <span class="g-tag">F1</span>
-            <span class="g-name">F1 25 · stagione 2026</span>
+            <img class="g-logo" src="icons/logo-f1-25.png" alt="EA Sports F1 25 · 2026 Season Pack" width="600" height="188">
             <span class="g-meta">In arrivo</span>
           </a>
         </div>
