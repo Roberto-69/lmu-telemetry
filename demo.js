@@ -137,6 +137,81 @@
         });
       });
     });
+    return laps.concat(generateF1(id));
+  }
+
+  // F1 25 (stagione 2026): stessi campi, con "game", squadra come classe, benzina in kg e batteria
+  const F1_TRACKS = [
+    { name: "Monza", len: 5793, base: 80.9, split: [0.34, 0.35, 0.31] },
+    { name: "Silverstone", len: 5891, base: 87.4, split: [0.33, 0.38, 0.29] },
+    { name: "Imola", len: 4909, base: 76.2, split: [0.33, 0.36, 0.31] },
+    { name: "Spa-Francorchamps", len: 7004, base: 104.1, split: [0.3, 0.42, 0.28] },
+    { name: "Suzuka", len: 5807, base: 89.6, split: [0.36, 0.35, 0.29] },
+  ];
+  const F1_TEAMS = [
+    { model: "McLaren '26", k: 1.0 }, { model: "Ferrari '26", k: 1.001 }, { model: "Mercedes '26", k: 1.0015 },
+    { model: "Red Bull Racing '26", k: 1.002 }, { model: "Aston Martin '26", k: 1.006 }, { model: "Williams '26", k: 1.007 },
+    { model: "Audi '26", k: 1.009 }, { model: "Cadillac '26", k: 1.012 },
+  ];
+  const F1_TYRES = ["Soft", "Medium", "Hard"];
+
+  function generateF1(startId) {
+    const r = rng(2026);
+    const now = Date.now();
+    const laps = [];
+    let id = startId;
+    DRIVERS.slice(0, 6).forEach((d, di) => {
+      const team = F1_TEAMS[Math.floor(r() * F1_TEAMS.length)];
+      F1_TRACKS.forEach((t, ti) => {
+        if (r() < 0.25 && di > 0) return;
+        const carId = 101 + F1_TEAMS.indexOf(team);
+        const sessions = 1 + Math.floor(r() * 3);
+        for (let s = 0; s < sessions; s++) {
+          const stype = ["practice", "timetrial", "qualify", "race"][Math.floor(r() * 4)];
+          const sessionStart = now - (Math.floor(r() * 30) + (sessions - s) * 2) * 86400000 - Math.floor(r() * 20) * 3600000;
+          const lapsN = stype === "qualify" || stype === "timetrial" ? 4 + Math.floor(r() * 3) : 8 + Math.floor(r() * 8);
+          let fuel = stype === "race" ? 70 + r() * 20 : stype === "practice" ? 20 + r() * 50 : 6 + r() * 4;
+          const tyre = stype === "race" ? F1_TYRES[1 + Math.floor(r() * 2)] : "Soft";
+          let ers = 4;
+          for (let n = 1; n <= lapsN; n++) {
+            const pit = n === 1;
+            const noise = (r() - 0.35) * 0.01 + (r() < 0.08 ? r() * 0.02 : 0);
+            const lt = t.base * team.k * (1 + d.skill * 0.8 + (sessions - s - 1) * 0.002 + noise + (pit ? 0.07 : 0) + fuel * 0.0003);
+            const sn = t.split.map((p) => p * (1 + (r() - 0.5) * 0.01));
+            const sum = sn.reduce((a, b) => a + b, 0);
+            const round3 = (x) => Math.round(x * 1000) / 1000;
+            const s1 = (lt * sn[0]) / sum, s2 = (lt * sn[1]) / sum;
+            const invalid = !pit && r() < 0.08;
+            const harv = Math.round((7 + r() * 1.5) * 100) / 100;
+            const dep = Math.round((harv + (r() - 0.5) * 1.2) * 100) / 100;
+            const ersEnd = Math.max(0.2, Math.min(4, ers + harv - dep));
+            const used = t.len / 1000 * 0.27;
+            laps.push({
+              id: id++, game: "f1_25",
+              driver_id: "demo-d" + di, nick: d.nick,
+              track_id: 101 + ti, track: t.name, length_m: t.len, track_display: t.name,
+              car_id: carId, car: team.model, car_class: team.model, car_name: team.model,
+              session_type: stype, online: r() < 0.4, game_version: 112,
+              lap_no: n, lap_time: round3(lt), s1: round3(s1), s2: round3(s2), s3: round3(lt - s1 - s2),
+              valid: !pit && !invalid, invalidated: invalid, pit_lap: pit, stint_lap: n,
+              fuel_start: Math.round(fuel * 100) / 100, fuel_end: Math.round(Math.max(0.5, fuel - used) * 100) / 100, fuel_capacity: 110,
+              tyre_front: tyre, tyre_rear: tyre, tyre_age: n - 1,
+              tyre_wear: pit ? null : [0, 1, 2, 3].map((i) => Math.round((i < 2 ? 1.1 : 0.9) * (0.8 + r() * 0.4) * 1000) / 1000),
+              air_temp: 22, track_temp: 31 + Math.floor(r() * 10), weather: r() < 0.8 ? 0 : 1,
+              ers_start: Math.round(ers * 1000) / 1000, ers_end: Math.round(ersEnd * 1000) / 1000,
+              ers_harvested: harv, ers_deployed: dep, ers_harvest_limit: 8.5,
+              overtake_s: Math.round((stype === "race" ? r() * 12 : 0) * 10) / 10,
+              aero_straight_s: Math.round((t.len / 1000) * (4.5 + r()) * 10) / 10,
+              driven_at: new Date(sessionStart + n * lt * 1000).toISOString(),
+              coast_s: pit ? null : Math.round((1 + r() * 2) * 10) / 10,
+              has_trace: !pit && s === sessions - 1,
+            });
+            fuel = Math.max(0.5, fuel - used);
+            ers = ersEnd;
+          }
+        }
+      });
+    });
     return laps;
   }
 
