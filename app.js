@@ -923,11 +923,14 @@
   function parseHash() {
     const [type, a, b, ...more] = decodeURIComponent(location.hash.slice(1)).split("/");
     state.view = ["giri", "confronto", "reset", "cancella", "pulizia"].includes(type) ? { type, key: a || null, ref: b || null, more: more.filter(Boolean) } : null;
+    // sezioni: senza hash la home (logo e scelta del gioco), #f1 il gioco F1, tutto il resto è LMU
+    state.section = state.view || type === "lmu" ? "lmu" : type === "f1" ? "f1" : "home";
     state.openLap = null;
   }
   function goHome() {
-    history.pushState(null, "", location.pathname + location.search);
+    history.pushState(null, "", location.pathname + location.search + "#lmu");
     state.view = null;
+    state.section = "lmu";
     render();
   }
   function clearCaches() {
@@ -961,7 +964,7 @@
   }
 
   function viewHead(title, sub) {
-    return `<div class="view-head"><a class="back" href="#">← Classifiche</a>
+    return `<div class="view-head"><a class="back" href="#lmu">← Classifiche</a>
       <div><h1>${title}</h1>${sub ? `<div class="h-sub">${sub}</div>` : ""}</div></div>`;
   }
   function renderMissing() {
@@ -1266,7 +1269,7 @@
           <h2>Confermi il reset?</h2>
           <p>Verranno archiviati <b>${res.records}</b> giri migliori ${esc(scope)}${body.p_label ? ` con il nome «${esc(body.p_label)}»` : ""}. Da adesso le classifiche ${esc(scope)} ripartono da zero.</p>
           <div class="rs-msg" id="rsMsg2"></div>
-          <div class="rs-actions"><button class="btn danger" id="rsGo">Sì, resetta</button><a class="btn ghost" href="#">Annulla</a></div>
+          <div class="rs-actions"><button class="btn danger" id="rsGo">Sì, resetta</button><a class="btn ghost" href="#lmu">Annulla</a></div>
         </div>`;
       const go = document.getElementById("rsGo");
       go.addEventListener("click", async () => {
@@ -1277,7 +1280,7 @@
         if (!done.ok) { go.disabled = false; $m2.textContent = errText(done); $m2.className = "rs-msg bad"; return; }
         document.getElementById("rsBody").innerHTML = `<div class="rs-confirm"><h2>Reset fatto</h2>
           <p>Le classifiche ${esc(scope)} ripartono da zero. I ${done.records} record di prima sono nell'archivio.</p>
-          <div class="rs-actions"><a class="btn" href="#">Vai alle classifiche</a></div></div>`;
+          <div class="rs-actions"><a class="btn" href="#lmu">Vai alle classifiche</a></div></div>`;
         clearCaches();
         state.era = null;
         state.reloadOnHome = true; // i dati si ricaricano tornando alle classifiche
@@ -1311,7 +1314,7 @@
           <p>Stai per cancellare ${what}. Il giro diventa <b>non valido</b>: se era il giro migliore, al suo posto sale il miglior giro rimasto del pilota.</p>
           <label>PIN (lo stesso del reset)<input id="dlPin" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
           <div class="rs-msg" id="dlMsg"></div>
-          <div class="rs-actions"><button class="btn" id="dlCheck">Continua</button><a class="btn ghost" href="#">Annulla</a></div>
+          <div class="rs-actions"><button class="btn" id="dlCheck">Continua</button><a class="btn ghost" href="#lmu">Annulla</a></div>
         </div>
       </div>`;
     const $msg = document.getElementById("dlMsg");
@@ -1341,7 +1344,7 @@
           <p>Cancello il giro <b>${fmtLap(num(res.lap_time))}</b> di <b>${esc(res.nick)}</b> · ${esc(res.track)} · ${esc(res.car)} · ${esc(when)}.</p>
           <p>${after}</p>
           <div class="rs-msg" id="dlMsg2"></div>
-          <div class="rs-actions"><button class="btn danger" id="dlGo">Sì, cancella</button><a class="btn ghost" href="#">Annulla</a></div>
+          <div class="rs-actions"><button class="btn danger" id="dlGo">Sì, cancella</button><a class="btn ghost" href="#lmu">Annulla</a></div>
         </div>`;
       const go = document.getElementById("dlGo");
       go.addEventListener("click", async () => {
@@ -1353,7 +1356,7 @@
         const msg = done.removed ? "Il pilota esce da questa classifica." : done.new_best != null ? `Nuovo giro migliore del pilota: ${fmtLap(num(done.new_best))}.` : "La classifica è aggiornata.";
         document.getElementById("dlBody").innerHTML = `<div class="rs-confirm"><h2>Tempo cancellato</h2>
           <p>${esc(msg)}</p>
-          <div class="rs-actions"><a class="btn" href="#">Vai alle classifiche</a></div></div>`;
+          <div class="rs-actions"><a class="btn" href="#lmu">Vai alle classifiche</a></div></div>`;
         clearCaches();
         state.reloadOnHome = true; // i dati si ricaricano tornando alle classifiche
       });
@@ -1426,7 +1429,7 @@
           </select></label>
           <label>PIN (lo stesso di "Cancella tempo")<input id="pgPin" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
           <div class="rs-msg" id="pgMsg"></div>
-          <div class="rs-actions"><button class="btn" id="pgCheck">Continua</button><a class="btn ghost" href="#">Annulla</a></div>
+          <div class="rs-actions"><button class="btn" id="pgCheck">Continua</button><a class="btn ghost" href="#lmu">Annulla</a></div>
         </div>
       </div>`;
     const $body = document.getElementById("pgBody");
@@ -1453,7 +1456,7 @@
           <h2>Confermi la pulizia?</h2>
           <p>Cancello <b>${num(res.laps).toLocaleString("it-IT")}</b> giri fatti prima del <b>${esc(until)}</b> che non sono giri migliori, con la loro telemetria. Non si può annullare.</p>
           <div class="rs-msg" id="pgMsg2"></div>
-          <div class="rs-actions"><button class="btn danger" id="pgGo">Sì, cancella</button><a class="btn ghost" href="#">Annulla</a></div>
+          <div class="rs-actions"><button class="btn danger" id="pgGo">Sì, cancella</button><a class="btn ghost" href="#lmu">Annulla</a></div>
         </div>`;
       const go = document.getElementById("pgGo");
       const $m2 = document.getElementById("pgMsg2");
@@ -1467,7 +1470,7 @@
         $body.innerHTML = `<div class="rs-confirm"><h2>Pulizia fatta</h2>
           <p>Cancellati <b>${num(done.laps).toLocaleString("it-IT")}</b> giri${done.traces ? ` e ${num(done.traces).toLocaleString("it-IT")} telemetrie scadute` : ""}.</p>
           <p>Il contatore in alto può scendere di poco: il database tiene lo spazio liberato e lo riusa per i giri nuovi, quindi per un bel po' non cresce. Per farlo scendere davvero: SQL Editor di Supabase, <code>vacuum full public.lap_traces, public.laps;</code></p>
-          <div class="rs-actions"><a class="btn" href="#">Vai alle classifiche</a></div></div>`;
+          <div class="rs-actions"><a class="btn" href="#lmu">Vai alle classifiche</a></div></div>`;
         clearCaches();
         state.reloadOnHome = true; // i dati si ricaricano tornando alle classifiche
         loadUsage();
@@ -1487,8 +1490,45 @@
     document.getElementById("goDemo").addEventListener("click", () => setMode("demo"));
   }
 
+  // ---------------------------------------------------------------- home: logo grande e scelta del gioco
+  function renderHome() {
+    const d = state.data;
+    const lmuMeta = d && !d.legacy
+      ? `${new Set(d.rows.map((r) => r.track_id)).size} piste · ${new Set(d.rows.map((r) => r.nick)).size} piloti`
+      : "Classifiche e telemetria";
+    $app.innerHTML = `
+      <section class="home">
+        <img src="icons/logo-firl-big.png" alt="FIRL Championship - Italian Racing League" class="home-logo" width="1400" height="373">
+        <div class="home-sub">I tempi del gruppo</div>
+        <div class="home-games">
+          <a class="game-btn lmu" href="#lmu">
+            <span class="g-tag">LMU</span>
+            <span class="g-name">Le Mans Ultimate</span>
+            <span class="g-meta">${esc(lmuMeta)}</span>
+          </a>
+          <a class="game-btn f1" href="#f1">
+            <span class="g-tag">F1</span>
+            <span class="g-name">F1 25 · stagione 2026</span>
+            <span class="g-meta">In arrivo</span>
+          </a>
+        </div>
+      </section>`;
+  }
+
+  function renderF1() {
+    $app.innerHTML = `
+      <div class="empty">
+        <h2>F1 · in arrivo</h2>
+        <p>Qui arriveranno classifiche, telemetria e batteria dei giri di F1 25 (stagione 2026), mandati da LMU Tracker.</p>
+        <a class="btn ghost" href="#">← Torna alla home</a>
+      </div>`;
+  }
+
   function render() {
+    document.body.dataset.section = state.section;
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", !state.view && t.dataset.tab === state.tab));
+    if (state.section === "home") return renderHome();
+    if (state.section === "f1") return renderF1();
     if (!state.data) return;
     if (state.view?.type === "giri") renderLaps();
     else if (state.view?.type === "confronto") renderCompare();
@@ -1537,7 +1577,7 @@
   async function load(silent) {
     lastFull = Date.now();
     $refresh.classList.add("spin");
-    if (!silent && !state.data) $app.innerHTML = `<div class="loading"><div class="spinner"></div>Carico i tempi…</div>`;
+    if (!silent && !state.data && state.section === "lmu") $app.innerHTML = `<div class="loading"><div class="spinner"></div>Carico i tempi…</div>`;
     loadUsage();
     try {
       const raw = await source().overview();
@@ -1545,7 +1585,7 @@
     } catch (e) {
       $status.className = "status error";
       $status.textContent = "OFFLINE";
-      if (!state.data) {
+      if (!state.data && state.section === "lmu") {
         $app.innerHTML = `<div class="empty"><h2>Server non raggiungibile</h2><p>Controlla la connessione e riprova.</p>
           <div style="display:flex;gap:8px"><button class="btn" id="retry">Riprova</button><button class="btn ghost" id="goDemo">Guarda la demo</button></div></div>`;
         document.getElementById("retry").addEventListener("click", () => load());
@@ -1560,7 +1600,7 @@
     t.addEventListener("click", () => {
       state.tab = t.dataset.tab;
       persist();
-      if (state.view) goHome();
+      if (state.view || state.section !== "lmu") goHome();
       else render();
     })
   );
@@ -1576,6 +1616,7 @@
     render();
   });
   parseHash();
+  render();
   setInterval(pollLive, LIVE_POLL_MS);
   // tornando sull'app (telefono sbloccato, scheda riaperta) controlla subito
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pollLive(); });
