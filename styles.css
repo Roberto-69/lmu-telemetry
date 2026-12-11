@@ -778,10 +778,8 @@ body[data-section="home"] .topbar { justify-content: flex-end; }
   background: conic-gradient(#fff 0 25%, transparent 0 50%, #fff 0 75%, transparent 0) 0 0 / 26px 26px; transform: rotate(12deg);
 }
 .game-btn:hover, .game-btn:focus-visible { transform: translateY(-3px); border-color: var(--accent); box-shadow: 0 12px 30px rgba(232, 32, 42, 0.2); outline: none; }
-.g-tag { font-size: clamp(40px, 7vw, 60px); line-height: 0.95; font-weight: 900; font-style: italic; letter-spacing: 0.02em; }
-.game-btn.lmu .g-tag { color: #fff; }
-.game-btn.f1 .g-tag { color: var(--accent); }
-.g-name { font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.06em; font-size: 14px; }
+/* loghi ufficiali dei giochi: stessa altezza, la larghezza segue il logo */
+.g-logo { display: block; height: clamp(48px, 6vw, 64px); width: auto; max-width: 100%; object-fit: contain; object-position: left center; margin-bottom: 10px; }
 .g-meta { color: var(--muted); font-size: 13px; }
 .game-btn.f1 .g-meta { color: var(--accent); font-weight: 700; }
 @media (max-width: 560px) {
