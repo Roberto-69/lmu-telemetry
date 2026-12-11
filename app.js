@@ -2,7 +2,7 @@
  * Dati: viste Supabase v_pb (giri migliori), v_pb_archive, v_laps, tabella lap_traces (telemetria),
  * funzione reset_leaderboards (con PIN). Solo lettura con chiave publishable, tranne il reset.
  * Se il database non è ancora aggiornato (002_telemetria_reset.sql) usa le viste di prima, senza telemetria.
- * Pagine: #giri/<chiave> lista giri, #confronto/<chiave>[/<chiave>] telemetria, #reset,
+ * Pagine: #giri/<chiave> lista giri, #confronto/<chiave>[/<chiave>] telemetria, #reset, #pulizia (spazio e pulizia giri),
  * #cancella/<id giro> cancella un tempo (con il PIN del reset).
  * Demo: ?demo=1 oppure pulsante, con dati generati da demo.js.
  */
@@ -14,6 +14,8 @@
   const $status = document.getElementById("status");
   const $updated = document.getElementById("updated");
   const $refresh = document.getElementById("refresh");
+  const $dbUsage = document.getElementById("dbUsage");
+  const $trkVer = document.getElementById("trkVer");
 
   // Categorie mostrate nel selettore (id usato anche come classe CSS per il colore)
   const CLASSES = ["HY", "P2", "P2E", "P3", "GT3", "GT3E"];
@@ -238,11 +240,6 @@
       if (!rows.length) throw new Error("telemetria mancante");
       return window.LMU_COMPARE.decode(rows[0]);
     },
-    // usura gomme dei giri (id → 4 percentuali): manca nei giri vecchi
-    async wear(ids) {
-      const rows = await api(`v_laps?select=id,tyre_wear&id=in.(${ids.map(enc).join(",")})`);
-      return new Map(rows.map((l) => [String(l.id), wearList(l)]));
-    },
     async setup(r) {
       const rows = await api(`lap_setups?select=file_name,content&lap_id=eq.${r.lapId}`);
       if (!rows.length) throw new Error("setup mancante");
@@ -253,6 +250,12 @@
     },
     deleteLap(body) {
       return rpc("delete_lap", body);
+    },
+    usage() {
+      return rpc("db_usage", {});
+    },
+    purge(body) {
+      return rpc("purge_laps", body);
     },
   };
 
@@ -280,13 +283,17 @@
     async trace(r) {
       return window.LMU_DEMO.trace({ track_id: r.track_id, driver_id: r.driver_id, car_id: r.car_id, length_m: r.lap.length, best: r.best });
     },
-    async wear(ids) {
-      return new Map((demoLaps || []).filter((l) => ids.includes(l.id)).map((l) => [String(l.id), wearList(l)]));
-    },
     async reset() {
       return { ok: false, error: "demo" };
     },
     async deleteLap() {
+      return { ok: false, error: "demo" };
+    },
+    async usage() {
+      const MB = 1048576;
+      return { used_bytes: 98 * MB, limit_bytes: 500 * MB, laps: 4210, traces: 180, laps_bytes: 9 * MB, traces_bytes: 61 * MB, month_purge: 2650 };
+    },
+    async purge() {
       return { ok: false, error: "demo" };
     },
   };
@@ -915,7 +922,7 @@
   // ---------------------------------------------------------------- pagine (#giri, #confronto, #reset)
   function parseHash() {
     const [type, a, b, ...more] = decodeURIComponent(location.hash.slice(1)).split("/");
-    state.view = ["giri", "confronto", "reset", "cancella"].includes(type) ? { type, key: a || null, ref: b || null, more: more.filter(Boolean) } : null;
+    state.view = ["giri", "confronto", "reset", "cancella", "pulizia"].includes(type) ? { type, key: a || null, ref: b || null, more: more.filter(Boolean) } : null;
     state.openLap = null;
   }
   function goHome() {
@@ -1154,28 +1161,26 @@
     const group = peers.filter((x) => x.cls === r.cls && !shown.has(x.key)).slice(0, 20);
     const groupP = Promise.allSettled(group.map(getTrace));
     const lapsP = source().laps(r).catch(() => []);
-    const wearP = source().wear([r, ref, ...extra].map((x) => x.lapId).filter((x) => x != null)).catch(() => new Map());
-    let A, B, E, G, myLaps, WR;
+    let A, B, E, G, myLaps;
     try {
       [A, B, ...E] = await Promise.all([getTrace(r), getTrace(ref), ...extra.map(getTrace)]);
-      [G, myLaps, WR] = await Promise.all([groupP, lapsP, wearP]);
+      [G, myLaps] = await Promise.all([groupP, lapsP]);
     } catch (e) {
       const unsupported = typeof DecompressionStream === "undefined";
       document.getElementById("cmp").innerHTML = `<div class="empty" style="padding:40px"><p>${unsupported ? "Questo browser è troppo vecchio per leggere la telemetria: aggiorna Chrome o Safari." : "Telemetria non disponibile. Controlla la connessione e riprova."}</p></div>`;
       return;
     }
     if (state.view !== v) return;
-    const carOf = (x) => ({ car: x.car, cls: x.cls, wear: WR.get(String(x.lapId)) || null });
     window.LMU_COMPARE.render(document.getElementById("cmp"),
-      { trace: A, nick: r.nick, lap: r.best, ...carOf(r) },
-      { trace: B, nick: ref.nick, lap: ref.best, ...carOf(ref) },
+      { trace: A, nick: r.nick, lap: r.best },
+      { trace: B, nick: ref.nick, lap: ref.best },
       {
         refKey: ref.key,
         track: r.track,
         refIsRecord: Math.abs(ref.best - classRec) < 0.0005 && ref.cls === r.cls,
         others: (r.own && !peers.includes(r.own) ? [r.own, ...peers] : peers).map((p) => ({ key: p.key, label: `${p.nick}${p === r.own ? " (suo migliore)" : ""} · ${p.car} · ${fmtLap(p.best)}` })),
-        extra: extra.map((x, i) => ({ trace: E[i], nick: x.nick, lap: x.best, key: x.key, ...carOf(x) })),
-        group: group.map((x, i) => G[i].status === "fulfilled" ? { trace: G[i].value, nick: x.nick, car: x.car, cls: x.cls } : null).filter(Boolean),
+        extra: extra.map((x, i) => ({ trace: E[i], nick: x.nick, lap: x.best, key: x.key })),
+        group: group.map((x, i) => G[i].status === "fulfilled" ? { trace: G[i].value, nick: x.nick } : null).filter(Boolean),
         maxExtra: MAX_EXTRA,
         onPickOther: (k) => go(k, extra.map((x) => x.key).filter((x) => x !== k)),
         onSetExtra: (keys) => go(ref.key, keys),
@@ -1355,6 +1360,121 @@
     });
   }
 
+  // ---------------------------------------------------------------- spazio sul server e pulizia giri
+  const mb = (b) => Math.round(num(b) / 1048576).toLocaleString("it-IT") + " MB";
+
+  // Contatore in alto: spazio occupato dal database / limite del piano gratuito di Supabase
+  async function loadUsage() {
+    try {
+      state.usage = await source().usage();
+    } catch {
+      state.usage = null; // database senza 009_spazio_pulizia.sql, o server non raggiungibile
+    }
+    const u = state.usage;
+    $dbUsage.hidden = !u;
+    if (!u) return;
+    const p = Math.min(1, num(u.used_bytes) / num(u.limit_bytes));
+    $dbUsage.className = "usage " + (p >= 0.9 ? "bad" : p >= 0.7 ? "warn" : "ok");
+    $dbUsage.querySelector("i").style.width = Math.max(3, Math.round(p * 100)) + "%";
+    $dbUsage.querySelector(".usage-txt").textContent = `${mb(u.used_bytes)} / ${mb(u.limit_bytes)}`;
+    if (state.view?.type === "pulizia") renderPurge();
+  }
+
+  // Ultima versione del tracker: le Release "tracker-vX.Y.Z" del repository pubblico (vedi lmu_tracker/updater.py)
+  async function loadTrackerVersion() {
+    try {
+      const res = await fetch("https://api.github.com/repos/Roberto-69/lmu-telemetry/releases?per_page=30");
+      if (!res.ok) return;
+      const vers = (await res.json())
+        .filter((r) => !r.draft && !r.prerelease && /^tracker-v\d+\.\d+\.\d+$/.test(r.tag_name))
+        .map((r) => ({ url: r.html_url, v: r.tag_name.slice(9).split(".").map(Number) }))
+        .sort((a, b) => b.v[0] - a.v[0] || b.v[1] - a.v[1] || b.v[2] - a.v[2]);
+      if (!vers.length) return;
+      $trkVer.textContent = "Tracker " + vers[0].v.join(".");
+      $trkVer.href = vers[0].url;
+      $trkVer.hidden = false;
+    } catch {
+      /* senza GitHub il contatore resta nascosto */
+    }
+  }
+
+  function renderPurge() {
+    const head = viewHead("Spazio e pulizia giri", "Il giorno 1 di ogni mese si fa da sola: qui si può fare prima");
+    const u = state.usage;
+    if (!u) {
+      $app.innerHTML = head + `<div class="empty" style="padding:40px"><p>${state.mode === "demo" ? "Non disponibile nella demo." : "Prima va eseguito l'aggiornamento del database (009_spazio_pulizia.sql)."}</p></div>`;
+      return;
+    }
+    if (document.getElementById("pgBody")?.dataset.busy) return; // non ridisegnare mentre si sta confermando
+    const p = Math.round((num(u.used_bytes) / num(u.limit_bytes)) * 100);
+    $app.innerHTML = head + `
+      <div class="panel reset">
+        <div class="reset-body" id="pgBody">
+          <div class="pg-usage">
+            <div class="pg-big mono">${mb(u.used_bytes)} <span>/ ${mb(u.limit_bytes)} · ${p}%</span></div>
+            <div class="usage-bar big ${p >= 90 ? "bad" : p >= 70 ? "warn" : "ok"}"><i style="width:${Math.max(2, Math.min(100, p))}%"></i></div>
+            <div class="pg-rows">
+              <span>Giri salvati <b>${num(u.laps).toLocaleString("it-IT")}</b> · ${mb(u.laps_bytes)}</span>
+              <span>Telemetrie <b>${num(u.traces).toLocaleString("it-IT")}</b> · ${mb(u.traces_bytes)}</span>
+              <span>Giri dei mesi passati (non migliori) <b>${num(u.month_purge).toLocaleString("it-IT")}</b></span>
+            </div>
+          </div>
+          <p>La pulizia cancella i giri che <b>non</b> sono un giro migliore, con la loro telemetria. I giri migliori di ogni classifica e la loro telemetria <b>restano sempre</b>. Spariscono dalle liste "Tutti i giri" e dai grafici dei progressi.</p>
+          <label>Cosa cancellare<select id="pgScope">
+            <option value="month">Come il giorno 1: i giri dei mesi passati</option>
+            <option value="all">Tutti i giri, tranne quelli della serata di oggi</option>
+          </select></label>
+          <label>PIN (lo stesso di "Cancella tempo")<input id="pgPin" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
+          <div class="rs-msg" id="pgMsg"></div>
+          <div class="rs-actions"><button class="btn" id="pgCheck">Continua</button><a class="btn ghost" href="#">Annulla</a></div>
+        </div>
+      </div>`;
+    const $body = document.getElementById("pgBody");
+    const $msg = document.getElementById("pgMsg");
+    const say = (t, bad = true) => { $msg.textContent = t; $msg.className = "rs-msg " + (bad ? "bad" : "good"); };
+    const btn = document.getElementById("pgCheck");
+    const $pin = document.getElementById("pgPin");
+    $pin.addEventListener("keydown", (e) => { if (e.key === "Enter") btn.click(); });
+    btn.addEventListener("click", async () => {
+      const scope = document.getElementById("pgScope").value;
+      const body = { p_pin: $pin.value.trim(), p_scope: scope, p_confirm: false };
+      if (!/^[0-9]{6,12}$/.test(body.p_pin)) return say("Il PIN è di 6-12 cifre.");
+      btn.disabled = true;
+      say("Controllo il PIN…", false);
+      let res;
+      try { res = await source().purge(body); } catch (e) { btn.disabled = false; return say(/HTTP 404/.test(e.message) ? "Prima va eseguito l'aggiornamento del database (009_spazio_pulizia.sql)." : "Server non raggiungibile."); }
+      btn.disabled = false;
+      if (!res.ok) return say(pinErrText(res));
+      if (!res.laps) return say("Non c'è niente da cancellare: restano solo giri migliori o giri recenti.", false);
+      const until = new Date(res.cutoff).toLocaleString("it-IT", { dateStyle: "medium", timeStyle: "short" });
+      $body.dataset.busy = "1";
+      $body.innerHTML = `
+        <div class="rs-confirm">
+          <h2>Confermi la pulizia?</h2>
+          <p>Cancello <b>${num(res.laps).toLocaleString("it-IT")}</b> giri fatti prima del <b>${esc(until)}</b> che non sono giri migliori, con la loro telemetria. Non si può annullare.</p>
+          <div class="rs-msg" id="pgMsg2"></div>
+          <div class="rs-actions"><button class="btn danger" id="pgGo">Sì, cancella</button><a class="btn ghost" href="#">Annulla</a></div>
+        </div>`;
+      const go = document.getElementById("pgGo");
+      const $m2 = document.getElementById("pgMsg2");
+      go.addEventListener("click", async () => {
+        go.disabled = true;
+        $m2.textContent = "Cancello…";
+        $m2.className = "rs-msg good";
+        let done;
+        try { done = await source().purge({ ...body, p_confirm: true }); } catch { go.disabled = false; $m2.textContent = "Server non raggiungibile."; $m2.className = "rs-msg bad"; return; }
+        if (!done.ok) { go.disabled = false; $m2.textContent = pinErrText(done); $m2.className = "rs-msg bad"; return; }
+        $body.innerHTML = `<div class="rs-confirm"><h2>Pulizia fatta</h2>
+          <p>Cancellati <b>${num(done.laps).toLocaleString("it-IT")}</b> giri${done.traces ? ` e ${num(done.traces).toLocaleString("it-IT")} telemetrie scadute` : ""}.</p>
+          <p>Il contatore in alto può scendere di poco: il database tiene lo spazio liberato e lo riusa per i giri nuovi, quindi per un bel po' non cresce. Per farlo scendere davvero: SQL Editor di Supabase, <code>vacuum full public.lap_traces, public.laps;</code></p>
+          <div class="rs-actions"><a class="btn" href="#">Vai alle classifiche</a></div></div>`;
+        clearCaches();
+        state.reloadOnHome = true; // i dati si ricaricano tornando alle classifiche
+        loadUsage();
+      });
+    });
+  }
+
   // ---------------------------------------------------------------- generale
   function renderEmpty() {
     $app.innerHTML = `
@@ -1374,6 +1494,7 @@
     else if (state.view?.type === "confronto") renderCompare();
     else if (state.view?.type === "reset") renderReset();
     else if (state.view?.type === "cancella") renderDelete();
+    else if (state.view?.type === "pulizia") renderPurge();
     else if (state.tab === "feed") renderFeed();
     else if (state.tab === "drivers") renderDrivers();
     else renderBoard();
@@ -1417,6 +1538,7 @@
     lastFull = Date.now();
     $refresh.classList.add("spin");
     if (!silent && !state.data) $app.innerHTML = `<div class="loading"><div class="spinner"></div>Carico i tempi…</div>`;
+    loadUsage();
     try {
       const raw = await source().overview();
       applyData(raw, !!silent);
@@ -1463,4 +1585,5 @@
   }
 
   load();
+  loadTrackerVersion();
 })();

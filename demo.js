@@ -215,17 +215,11 @@
     };
     const narrow = avg(Math.round(4 + dr() * 4)), wide = avg(Math.round(18 + dr() * 10));
     const cut = 500 + dr() * 500, shift = Math.round((dr() - 0.5) * 6);
-    // cordoli e bordi come li manda il tracker: pista larga 14 m attorno al centro, positivo = sinistra
-    // (il verso vero del gioco non si sa: il sito lo ricava da solo)
-    const surf = new Uint8Array(n), pl = new Float32Array(n), edge = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const j = (i + shift + n) % n;
       const off = 5.5 * Math.tanh((narrow[j] - wide[j]) * cut);
       x[i] += -Math.sin(head[i]) * off;
       z[i] += Math.cos(head[i]) * off;
-      pl[i] = off;
-      edge[i] = 7 + Math.sin(i / 37) * 1.5;
-      if (Math.abs(off) > 5.2) surf[i] = off > 0 ? 5 : 10;
     }
     const lat = [];
     for (let c = 0; c <= cn; c++) lat.push(28 + dr() * 3.5);
@@ -260,15 +254,7 @@
     const y = new Float64Array(n);
     const h1 = 4 + tr() * 10, h2 = 2 + tr() * 6, p1 = tr() * 6.28, p2 = tr() * 6.28;
     for (let i = 0; i < n; i++) { const a = (2 * Math.PI * i) / n; y[i] = h1 * Math.sin(a * 2 + p1) + h2 * Math.sin(a * 5 + p2); }
-    // slittamento finto: le anteriori strisciano quando la curva è al limite, ogni pilota a modo suo
-    const push = 0.6 + dr() * 1.6, slip = { af: new Float32Array(n), ar: new Float32Array(n), sf: new Float32Array(n), sr: new Float32Array(n) };
-    for (let i = 0; i < n; i++) {
-      const g = Math.min(1, (Math.abs(curv[i]) * o[i] * o[i]) / 30);
-      slip.af[i] = 5 * g * g * (0.75 + 0.55 * push * Math.max(0, Math.sin(i / 23 + corner[i])));
-      slip.ar[i] = 3.6 * g * g;
-      slip.sf[i] = -0.07 * brk[i]; slip.sr[i] = thr[i] === 1 ? 0.05 : 0;
-    }
-    return { slip, n, step: STEP, t, speed, thr, brk, steer, gear, x, z, y, wheel: 480, surf, lat: pl, edge };
+    return { n, step: STEP, t, speed, thr, brk, steer, gear, x, z, y, wheel: 480 };
   }
 
   window.LMU_DEMO = { generate, trace, setupInfo, setupFile };

@@ -40,271 +40,9 @@
       let yy = dv.getInt32(off, true);
       for (let i = 0; i < n; i++) { yy += dv.getInt16(off + 4 + i * 2, true); y[i] = yy / 10; }
       off += 4 + 2 * n;
-      if (dv.byteLength >= off + 4) { const w = dv.getFloat32(off, true); if (w >= 90 && w <= 2000) wheel = w; off += 4; }
+      if (dv.byteLength >= off + 4) { const w = dv.getFloat32(off, true); if (w >= 90 && w <= 2000) wheel = w; }
     }
-    // cordoli e bordi pista (tracker dal 30/11/2026): uint8 surface[n] (bit 0-3 ruota sul cordolo ant.sx, ant.dx,
-    // post.sx, post.dx; bit 4-7 fuori pista), int16 lateral[n] e edge[n] in decimetri (-32768 = manca)
-    let surf = null, lat = null, edge = null;
-    if (y && dv.byteLength >= off + 5 * n) {
-      surf = new Uint8Array(n); lat = new Float32Array(n); edge = new Float32Array(n);
-      for (let i = 0; i < n; i++) {
-        surf[i] = dv.getUint8(off + i);
-        const a = dv.getInt16(off + n + i * 2, true), b = dv.getInt16(off + 3 * n + i * 2, true);
-        lat[i] = a === -32768 ? NaN : a / 10;
-        edge[i] = b === -32768 ? NaN : b / 10;
-      }
-    }
-    // slittamento gomme (tracker dal 30/11/2026 sera): uint8 deriva ant. e post. in decimi di grado,
-    // int8 scorrimento ant. e post. in % (negativo = ruota che blocca, positivo = pattina)
-    let slip = null;
-    if (surf) {
-      off += 5 * n;
-      if (dv.byteLength >= off + 4 * n) {
-        const u8 = (k) => Float32Array.from({ length: n }, (_, i) => dv.getUint8(off + k * n + i) / 10);
-        const i8 = (k) => Float32Array.from({ length: n }, (_, i) => dv.getInt8(off + k * n + i) / 100);
-        slip = { af: u8(0), ar: u8(1), sf: i8(2), sr: i8(3) };
-        if (!slip.af.some((v) => v > 0.3)) slip = null; // il gioco non li ha dati
-      }
-    }
-    return { n, step: row.step_m, t, speed, thr, brk, steer, gear, x, z, y, wheel, surf, lat, edge, slip };
-  }
-
-  // ---------------------------------------------------------------- slittamento delle gomme
-  // Per ogni punto: us = gradi di sottosterzo (positivo: le anteriori strisciano più delle posteriori) o di
-  // sovrasterzo (negativo); lvl = 0 corretto, 1 al limite, 2 troppo; kind = "u" sotto, "o" sovra, "b" blocca, "p" pattina.
-  //  - giri nuovi: dal gioco (deriva ant. - deriva post. e scorrimento delle ruote);
-  //  - giri vecchi: stima. Si guarda quanto volante serve per una certa curva quando le gomme lavorano tranquille
-  //    (sterzo = p * curvatura + q * accelerazione laterale) e quanto volante IN PIÙ c'è al limite: è volante che non
-  //    fa girare l'auto. p = passo / angolo massimo delle ruote, quindi il volante in più diventa gradi alla ruota.
-  //    Tutti i giri con la stessa auto usano gli stessi p e q, se no non si potrebbero confrontare.
-  const STEER_P = { HY: 12.5, P2: 16, P2E: 16, P3: 13, GT3: 9.5, GT3E: 9.5, GTE: 10 }; // misurato sui giri del gruppo
-  const WHEELBASE = 3;
-  const US1 = 1.6, US2 = 3, OS1 = 1.8, OS2 = 3, LOCK = 0.12, LOCK2 = 0.2, SPIN = 0.1, SPIN2 = 0.15;
-  function pathInfo(T) {
-    const n = T.n, H = 3, k = new Float64Array(n), la = new Float64Array(n);
-    const sm = (a, w) => Float64Array.from({ length: n }, (_, i) => {
-      let s = 0, c = 0;
-      for (let j = -w; j <= w; j++) { const q = i + j; if (q >= 0 && q < n) { const g = w + 1 - Math.abs(j); s += a[q] * g; c += g; } }
-      return s / c;
-    });
-    const x = sm(T.x, 2), z = sm(T.z, 2);
-    for (let i = H; i < n - H; i++) {
-      let d = Math.atan2(z[i + H] - z[i], x[i + H] - x[i]) - Math.atan2(z[i] - z[i - H], x[i] - x[i - H]);
-      while (d > Math.PI) d -= 2 * Math.PI;
-      while (d < -Math.PI) d += 2 * Math.PI;
-      k[i] = (-d * 2) / (Math.hypot(x[i + H] - x[i - H], z[i + H] - z[i - H]) || 1); // positivo = curva a destra, come lo sterzo
-      la[i] = k[i] * (T.speed[i] / 3.6) ** 2;
-    }
-    const top = Math.max(6, Float64Array.from(la, Math.abs).sort()[Math.floor(n * 0.97)]);
-    return { k, la, st: sm(T.steer, 1), top };
-  }
-  // p e q di un'auto da tutti i suoi giri
-  function steerModel(list, cls) {
-    let pts = [];
-    for (const { T, I } of list) for (let i = 5; i < T.n - 5; i++) {
-      const a = Math.abs(I.la[i]) / I.top;
-      if (a > 0.3 && a < 0.75 && T.brk[i] < 0.1 && T.speed[i] > 50) pts.push([I.k[i], I.la[i], I.st[i]]);
-    }
-    if (pts.length < 30) return null;
-    const p0 = STEER_P[cls], lo = p0 ? p0 * 0.8 : 7, hi = p0 ? p0 * 1.25 : 22;
-    let p = p0 || 12, q = 0;
-    for (let it = 0; it < 4; it++) {
-      let a = 0, b = 0, c = 0, d = 0, e = 0;
-      for (const [X, Y, s] of pts) { const w = 1 / (Math.abs(X) + 0.002) ** 2; a += w * X * X; b += w * X * Y; c += w * Y * Y; d += w * X * s; e += w * Y * s; }
-      const det = a * c - b * b;
-      p = Math.max(lo, Math.min(hi, Math.abs(det) > 1e-12 ? (d * c - e * b) / det : p));
-      q = Math.max(-0.002, (e - p * b) / (c || 1));
-      const err = pts.map(([X, Y, s]) => Math.abs(s - p * X - q * Y) / (Math.abs(p * X + q * Y) + 0.01));
-      const med = [...err].sort((u, v) => u - v)[err.length >> 1] || 1;
-      pts = pts.filter((_, j) => err[j] < 3 * med);
-    }
-    return { p, q };
-  }
-  function slide(T, I, M) {
-    const n = T.n, us = new Float32Array(n), lvl = new Uint8Array(n), kind = new Array(n).fill("");
-    const set = (i, l, k) => { if (l > lvl[i]) { lvl[i] = l; kind[i] = k; } };
-    const S = T.slip;
-    let bf = 0, br = 0;
-    if (S) { // il raggio della ruota è arrotondato al centimetro: si toglie lo scorrimento medio a ruote libere
-      const free = [];
-      for (let i = 0; i < n; i++) if (T.brk[i] < 0.02 && Math.abs(T.steer[i]) < 0.04) free.push(i);
-      const med = (a) => { const v = free.map((i) => a[i]).sort((u, w) => u - w); return v[v.length >> 1] || 0; };
-      bf = med(S.sf); br = med(S.sr);
-    }
-    for (let i = 3; i < n - 3; i++) {
-      const a = Math.abs(I.la[i]) / I.top, turn = a > 0.45 && T.speed[i] > 40;
-      if (S) {
-        if (turn) us[i] = S.af[i] - S.ar[i];
-        if (T.brk[i] > 0.1) { const b = -Math.min(S.sf[i] - bf, S.sr[i] - br); if (b > LOCK) set(i, b > LOCK2 ? 2 : 1, "b"); }
-        if (T.thr[i] > 0.3) { const g = S.sr[i] - br; if (g > SPIN) set(i, g > SPIN2 ? 2 : 1, "p"); }
-      } else if (M && turn) {
-        // il volante arriva un attimo prima della curva: si confronta col massimo (o minimo) nei punti vicini
-        const sg = Math.sign(I.la[i]);
-        let hi = -Infinity, lo = Infinity;
-        for (let j = -2; j <= 3; j++) { const v = (M.p * I.k[i + j] + M.q * I.la[i + j]) * sg; hi = Math.max(hi, v); lo = Math.min(lo, v); }
-        const s = I.st[i] * sg, deg = (WHEELBASE / M.p) * (180 / Math.PI);
-        us[i] = s > hi ? (s - hi) * deg : s < lo ? (s - lo) * deg : 0;
-      }
-      if (us[i] > US1) set(i, us[i] > US2 ? 2 : 1, "u");
-      else if (us[i] < -OS1) set(i, us[i] < -OS2 ? 2 : 1, "o");
-    }
-    return { us, lvl, kind, real: !!S };
-  }
-
-  // ---------------------------------------------------------------- giro chiuso
-  // La traccia si ferma qualche metro prima del traguardo (0-11 m nei giri veri) e all'arrivo l'auto non è mai
-  // nello stesso punto della partenza: per disegnare la pista ad anello l'ultimo punto deve portare dritto al primo.
-  // Restituisce una copia di x, z, y con il salto (di lato, e in altezza) diviso tra gli ultimi e i primi ~200 m.
-  // Solo per disegno e riproduzione: tempi, velocità e confronti usano sempre i dati originali.
-  function closeLap(T, n) {
-    const x = Float64Array.from(T.x.subarray(0, n)), z = Float64Array.from(T.z.subarray(0, n)), y = T.y ? Float64Array.from(T.y.subarray(0, n)) : null;
-    const gx = x[0] - x[n - 1], gz = z[0] - z[n - 1];
-    const closed = n > 20 && Math.hypot(gx, gz) < 60; // più lontano di così non è un giro completo: resta aperto
-    if (closed) {
-      const hx = x[n - 1] - x[n - 4] + x[3] - x[0], hz = z[n - 1] - z[n - 4] + z[3] - z[0], l = Math.hypot(hx, hz) || 1;
-      const along = Math.max(2, (gx * hx + gz * hz) / l); // avanti almeno 2 m, se no la pista si ripiega
-      const ex = gx - (hx / l) * along, ez = gz - (hz / l) * along, ey = y ? y[0] - y[n - 1] : 0;
-      const K = Math.min(40, n >> 2);
-      for (let j = 0; j < K; j++) {
-        const u = 1 - j / K, w = (u * u * (3 - 2 * u)) / 2;
-        x[n - 1 - j] += ex * w; z[n - 1 - j] += ez * w;
-        x[j] -= ex * w; z[j] -= ez * w;
-        if (y) { y[n - 1 - j] += ey * w; y[j] -= ey * w; }
-      }
-    }
-    return { x, z, y, closed };
-  }
-
-  // ---------------------------------------------------------------- bordi pista e cordoli
-  // La pista si disegna attorno alla linea di mezzo M tra i giri A e B. Per ogni punto: L e R = distanza
-  // (in metri, positiva = destra nel verso di marcia) dei due bordi da M; kL e kR = 1 dove c'è un cordolo.
-  // Giri vecchi (senza cordoli dal tracker): pista larga W fissa, real = false, cordoli da disegnare a stima.
-  // Giri nuovi: il bordo viene da mTrackEdge (distanza dal centro del gioco al bordo, dal lato dell'auto), il
-  // centro da mPathLateral; poi i bordi si spostano perché le ruote sul cordolo stiano sul cordolo, quelle
-  // fuori pista fuori, e le altre dentro la pista.
-  // M: linea di mezzo già chiusa ad anello (closeLap)
-  function trackEdges(n, M, Ts, W) {
-    const W2 = W / 2, HALF = 0.85; // metà carreggiata dell'auto (centro ruota)
-    const L = new Float32Array(n).fill(-W2), R = new Float32Array(n).fill(W2);
-    const kL = new Uint8Array(n), kR = new Uint8Array(n);
-    const S = Ts.filter((T) => T.surf && T.n >= n);
-    if (!S.length) return { L, R, kL, kR, real: false };
-    const mx = (i) => M.x[i], mz = (i) => M.z[i], closed = M.closed;
-    const idx = (i) => (closed ? ((i % n) + n) % n : Math.max(0, Math.min(n - 1, i)));
-    // normale destra della linea di mezzo (x = est, z = nord)
-    const rx = new Float32Array(n), rz = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const a = idx(i - 2), b = idx(i + 2), fx = mx(b) - mx(a), fz = mz(b) - mz(a), l = Math.hypot(fx, fz) || 1;
-      rx[i] = fz / l; rz[i] = -fx / l;
-    }
-    const Q = S.map((T) => { const q = new Float32Array(n); for (let i = 0; i < n; i++) q[i] = (T.x[i] - mx(i)) * rx[i] + (T.z[i] - mz(i)) * rz[i]; return q; });
-    const ok = (v) => v === v; // non NaN
-    // media mobile (±w punti) che salta i buchi; poi i buchi si riempiono interpolando
-    const smooth = (v, w) => {
-      const o = new Float32Array(n).fill(NaN);
-      for (let i = 0; i < n; i++) {
-        let s = 0, c = 0;
-        for (let j = -w; j <= w; j++) { const k = closed ? idx(i + j) : i + j; if (k >= 0 && k < n && ok(v[k])) { s += v[k]; c++; } }
-        if (c) o[i] = s / c;
-      }
-      return o;
-    };
-    const fill = (v, def) => {
-      const good = []; for (let i = 0; i < n; i++) if (ok(v[i])) good.push(i);
-      if (!good.length) return v.fill(def);
-      for (let i = 0; i < n; i++) {
-        if (ok(v[i])) continue;
-        let p = good[good.length - 1], q = good[0];
-        for (const g of good) { if (g < i) p = g; else { q = g; break; } }
-        if (!closed && (p > i || q < i)) { v[i] = v[p > i ? q : p]; continue; }
-        const d1 = (i - p + n) % n, d2 = (q - i + n) % n;
-        v[i] = d1 + d2 ? v[p] + (v[q] - v[p]) * (d1 / (d1 + d2)) : v[p];
-      }
-      return v;
-    };
-
-    // verso di mPathLateral (il gioco non dice se positivo = destra): quello giusto dà un centro liscio,
-    // quello sbagliato raddoppia le serpentine dell'auto
-    const rough = (s) => {
-      let e = 0;
-      S.forEach((T, k) => {
-        for (let i = 1; i < n - 1; i++) {
-          if (!ok(T.lat[i - 1]) || !ok(T.lat[i]) || !ok(T.lat[i + 1])) continue;
-          const u = (j) => Q[k][j] - s * T.lat[j];
-          const d = u(i - 1) - 2 * u(i) + u(i + 1);
-          e += d * d;
-        }
-      });
-      return e;
-    };
-    const hasLat = S.some((T) => T.lat.some(ok));
-    const sgn = hasLat && rough(-1) < rough(1) ? -1 : 1;
-
-    // centro del gioco (cu) e bordi dal lato di ogni auto
-    const cs = new Float32Array(n).fill(NaN), eR = new Float32Array(n).fill(NaN), eL = new Float32Array(n).fill(NaN);
-    if (hasLat) {
-      const sum = new Float32Array(n), cnt = new Uint8Array(n);
-      S.forEach((T, k) => { for (let i = 0; i < n; i++) if (ok(T.lat[i])) { sum[i] += Q[k][i] - sgn * T.lat[i]; cnt[i]++; } });
-      for (let i = 0; i < n; i++) if (cnt[i]) cs[i] = sum[i] / cnt[i];
-    }
-    const cu = fill(smooth(cs, 4), 0);
-    if (hasLat) {
-      const sR = new Float32Array(n), nR = new Uint8Array(n), sL = new Float32Array(n), nL = new Uint8Array(n);
-      S.forEach((T) => {
-        for (let i = 0; i < n; i++) {
-          const e = Math.abs(T.edge[i]);
-          if (!ok(T.lat[i]) || !(e > 3 && e < 30)) continue;
-          if (sgn * T.lat[i] >= 0) { sR[i] += e; nR[i]++; } else { sL[i] += e; nL[i]++; }
-        }
-      });
-      // un bordo che nessuno ha visto si prende uguale all'altro (pista simmetrica rispetto al centro)
-      for (let i = 0; i < n; i++) {
-        const r = nR[i] ? sR[i] / nR[i] : NaN, l = nL[i] ? sL[i] / nL[i] : NaN;
-        eR[i] = ok(r) ? r : l; eL[i] = ok(l) ? l : r;
-      }
-    }
-    const hR = fill(smooth(eR, 3), W2), hL = fill(smooth(eL, 3), W2);
-    for (let i = 0; i < n; i++) { R[i] = cu[i] + hR[i]; L[i] = cu[i] - hL[i]; }
-
-    // correzioni dalle ruote: dR/dL = di quanto spostare il bordo in quel punto
-    const dR = new Float32Array(n), dL = new Float32Array(n);
-    const want = (d, i, v) => { if (Math.abs(v) > Math.abs(d[i])) d[i] = v; };
-    S.forEach((T, k) => {
-      for (let i = 0; i < n; i++) {
-        const q = Q[k][i], b = T.surf[i], kerb = b & 15, off = b >> 4;
-        if (kerb) {
-          // lato del cordolo: quello del bordo più vicino all'auto; se è in mezzo, quello delle ruote
-          const dc = q - (L[i] + R[i]) / 2;
-          const right = Math.abs(dc) > 1 ? dc > 0 : (kerb & 10) && !(kerb & 5);
-          const w = q + (right ? HALF : -HALF); // ruota esterna, sul cordolo
-          if (right) { kR[i] = 1; if (w > R[i] + 0.7 || w < R[i] - 0.9) want(dR, i, w - 0.2 - R[i]); }
-          else { kL[i] = 1; if (w < L[i] - 0.7 || w > L[i] + 0.9) want(dL, i, w + 0.2 - L[i]); }
-        } else if (off) {
-          const right = (off & 10) && !(off & 5) ? true : (off & 5) && !(off & 10) ? false : q > (L[i] + R[i]) / 2;
-          const w = q + (right ? HALF : -HALF);
-          if (right && w < R[i] + 0.3) want(dR, i, w - 0.3 - R[i]);
-          if (!right && w > L[i] - 0.3) want(dL, i, w + 0.3 - L[i]);
-        } else {
-          // tutte le ruote sull'asfalto: l'auto deve stare dentro
-          if (q + HALF + 0.3 > R[i] + dR[i]) want(dR, i, q + HALF + 0.3 - R[i]);
-          if (q - HALF - 0.3 < L[i] + dL[i]) want(dL, i, q - HALF - 0.3 - L[i]);
-        }
-      }
-    });
-    // la correzione si allarga di qualche punto (20 m) per non fare gradini nel bordo
-    const spread = (d) => {
-      const o = new Float32Array(n);
-      for (let i = 0; i < n; i++) for (let j = -4; j <= 4; j++) {
-        const k = idx(i + j), v = d[k] * (1 - Math.abs(j) / 5);
-        if (Math.abs(v) > Math.abs(o[i])) o[i] = v;
-      }
-      return o;
-    };
-    const sR = spread(dR), sL = spread(dL);
-    for (let i = 0; i < n; i++) { R[i] += sR[i]; L[i] += sL[i]; if (R[i] - L[i] < 6) { const c = (L[i] + R[i]) / 2; L[i] = c - 3; R[i] = c + 3; } }
-    // i cordoli sono più lunghi del tratto in cui ci si passa sopra: ±10 m
-    const grow = (m) => { const o = new Uint8Array(n); for (let i = 0; i < n; i++) if (m[i]) for (let j = -2; j <= 2; j++) o[idx(i + j)] = 1; return o; };
-    return { L, R, kL: grow(kL), kR: grow(kR), real: true, rx, rz };
+    return { n, step: row.step_m, t, speed, thr, brk, steer, gear, x, z, y, wheel };
   }
 
   // ---------------------------------------------------------------- microsettori
@@ -434,40 +172,17 @@
   function render(el, me, ref, opts = {}) {
     const A = me.trace, B = ref.trace;
     if (el._cmpDispose) { el._cmpDispose(); el._cmpDispose = null; } // vista 3D del disegno precedente
-    document.documentElement.classList.remove("cmp-full");
     const gen = (el._cmpGen = {}); // ridisegno nello stesso contenitore: la riproduzione vecchia si ferma da sola
     const extra = opts.extra || [];
     // tutti i piloti mostrati: tu, il riferimento, gli altri. Il distacco di ognuno è rispetto al riferimento
     const DR = [
-      { T: A, nick: me.nick, c: "var(--accent)", lap: me.lap },
-      { T: B, nick: ref.nick, c: "var(--purple)", lap: ref.lap },
+      { T: A, nick: me.nick, c: "var(--accent)" },
+      { T: B, nick: ref.nick, c: "var(--purple)" },
       ...extra.map((e, j) => ({ T: e.trace, nick: e.nick, c: XC[j % XC.length], lap: e.lap, key: e.key })),
     ];
     const XD = DR.slice(2);
     const n = Math.min(...DR.map((d) => d.T.n));
     const step = B.step;
-    // posizioni chiuse ad anello: P di ogni pilota, MID = linea di mezzo tra te e il riferimento
-    DR.forEach((d) => (d.P = closeLap(d.T, n)));
-    // slittamento delle gomme: il modello dello sterzo si fa con tutti i giri della stessa auto, anche quelli del gruppo
-    {
-      const shown = [me, ref, ...extra];
-      const all = [...shown.map((e, j) => ({ T: DR[j].T, car: e.car, cls: e.cls })), ...(opts.group || []).map((g) => ({ T: g.trace, car: g.car, cls: g.cls }))];
-      all.forEach((o) => (o.I = pathInfo(o.T)));
-      DR.forEach((d, j) => {
-        const o = all[j];
-        d.S = slide(d.T, o.I, steerModel(o.car ? all.filter((q) => q.car === o.car) : [o], o.cls));
-        d.I = o.I;
-        d.wear = shown[j].wear || null;
-      });
-    }
-    const PA = DR[0].P, PB = DR[1].P;
-    const MID = closeLap({ x: Float64Array.from({ length: n }, (_, i) => (A.x[i] + B.x[i]) / 2), z: Float64Array.from({ length: n }, (_, i) => (A.z[i] + B.z[i]) / 2) }, n);
-    const loop = MID.closed && DR.every((d) => d.P.closed);
-    // durata del giro per la riproduzione: il tempo ufficiale copre anche i metri tra l'ultimo punto e il traguardo
-    DR.forEach((d) => {
-      const t = d.T.t[n - 1] - d.T.t[0], g = Math.hypot(d.P.x[0] - d.P.x[n - 1], d.P.z[0] - d.P.z[n - 1]) / Math.max(5, d.T.speed[n - 1] / 3.6);
-      d.lt = d.lap > t + 0.002 && d.lap < t + Math.max(1, g * 4) ? d.lap : t + g;
-    });
     const D = new Float64Array(n);
     for (let i = 0; i < n; i++) D[i] = A.t[i] - B.t[i];
     const MS = microsectors(B, n);
@@ -504,14 +219,13 @@
     const k = 400 / Math.max(1, mxx - mnx, mxz - mnz);
     const MW = Math.round((mxx - mnx) * k + 2 * pad), MH = Math.round((mxz - mnz) * k + 2 * pad);
     const ox = pad, oy = pad;
-    const mx = (i) => ox + (PB.x[i] - mnx) * k;
-    const my = (i) => oy + (mxz - PB.z[i]) * k;
+    const mx = (i) => ox + (B.x[i] - mnx) * k;
+    const my = (i) => oy + (mxz - B.z[i]) * k;
     const pts = (a, b) => {
       const s = [];
       const every = Math.max(1, Math.floor((b - a) / 200));
       for (let i = a; i <= b; i += every) s.push(mx(i).toFixed(1) + "," + my(i).toFixed(1));
       s.push(mx(b).toFixed(1) + "," + my(b).toFixed(1));
-      if (loop && b === n - 1) s.push(mx(0).toFixed(1) + "," + my(0).toFixed(1)); // chiude l'anello
       return s.join(" ");
     };
 
@@ -521,8 +235,7 @@
 
     // traiettoria: vista ingrandita in metri (X = x, Y = -z), linea di mezzo tra i due giri per la fascia della pista
     const TW = 400, TH = 300, TRACK_W = 13;
-    const midX = (i) => MID.x[i], midY = (i) => -MID.z[i];
-    const TE = trackEdges(n, MID, DR.map((d) => d.T), TRACK_W);
+    const midX = (i) => (A.x[i] + B.x[i]) / 2, midY = (i) => -(A.z[i] + B.z[i]) / 2;
     let tv = { cx: 0, cy: 0, w: 160 }, tmode = "drv";
     const ZOOMS = [10, 15, 20, 30, 50, 80, 120, 160, 240, 360, 540, 800]; // larghezza della vista in metri
     const circ = (a, b) => { const d = Math.abs(a - b); return Math.min(d, n - d); };
@@ -537,10 +250,6 @@
       ${extraRow()}
       <div class="cmp-top">
         <div class="panel cmp-map"><svg id="cmpMap" viewBox="0 0 ${MW} ${MH}" preserveAspectRatio="xMidYMid meet"></svg>
-          <canvas id="cmpMap3d" style="display:none" title="Trascina per girare · rotellina per avvicinare · doppio clic per tornare alla vista iniziale"></canvas>
-          <div class="map-tools"><span class="seg" id="mapView"><button data-v="2d" class="on">2D</button><button data-v="3d" title="Pista in 3D con le altezze">3D</button></span>
-            <button class="zbtn map-ex" id="mapEx" style="display:none" title="Esagerazione delle altezze"></button></div>
-          <div class="map-note" id="mapNote" style="display:none"></div>
           <div class="cmp-steps"><button class="sbtn" data-d="1" aria-label="Avanti di un passo" title="Avanti (→) · tieni premuto per scorrere">▲</button><button class="sbtn" data-d="-1" aria-label="Indietro di un passo" title="Indietro (←) · tieni premuto per scorrere">▼</button></div></div>
         <div class="panel cmp-traj">
           <div class="panel-head"><h2>Traiettoria</h2>
@@ -548,17 +257,13 @@
               <button class="pbtn" id="trajPlay" aria-label="Avvia" title="Avvia / ferma la riproduzione (barra spaziatrice): le auto partono insieme dal pallino">▶</button>
               <button class="zbtn spd" id="trajSpd" title="Velocità della riproduzione">1×</button>
               <span class="seg" id="trajView"><button data-v="2d" class="on">2D</button><button data-v="3d" title="Vista 3D: trascina per girare la camera, doppio tocco per rimetterla dietro">3D</button></span>
-              <span class="seg" id="trajMode"><button data-c="drv" class="on">Piloti</button><button data-c="ped">Gas/freno</button><button data-c="tyr" title="Quanto strisciano le gomme: verde corretto, giallo al limite, rosso troppo">Gomme</button></span>
+              <span class="seg" id="trajMode"><button data-c="drv" class="on">Piloti</button><button data-c="ped">Gas/freno</button></span>
               <button class="zbtn" data-z="1" aria-label="Allontana">−</button><button class="zbtn" data-z="-1" aria-label="Avvicina">+</button>
-                <button class="zbtn eng-btn" id="trajEng" title="Modalità ingegnere: ti spiega il giro curva per curva">🎧 Ingegnere</button>
-                <button class="zbtn" id="trajFull" aria-label="Schermo intero" title="Schermo intero (F)">⛶</button>
             </div>
           </div>
           <div class="traj-wrap"><svg id="cmpTraj" viewBox="0 0 ${TW} ${TH}" preserveAspectRatio="xMidYMid meet"></svg>
             <canvas id="cmp3d" style="display:none"></canvas>
-            <div class="traj-data" id="trajData" aria-live="off"></div>
-            <div class="traj-toast" id="trajToast"></div></div>
-          <div class="engm" id="engBox" style="display:none" aria-live="polite"></div>
+            <div class="traj-data" id="trajData" aria-live="off"></div></div>
           <div class="traj-leg" id="trajLeg"></div>
         </div>
         <div class="panel cmp-ms">
@@ -619,55 +324,29 @@
       s += `<circle id="cmpDot" r="6" cx="${mx(cur).toFixed(1)}" cy="${my(cur).toFixed(1)}" fill="var(--accent)" stroke="var(--bg)" stroke-width="2"/>`;
       document.getElementById("cmpMap").innerHTML = s;
       showViewBox();
-      paint3d();
     }
 
     // ---- traiettoria
-    // pista con i bordi e i cordoli veri (giri registrati dal tracker del 30/11/2026)
-    function realTrack(pts2) {
-      const ex = (o) => (i) => midX(i) + TE.rx[i] * o[i], ey = (o) => (i) => midY(i) - TE.rz[i] * o[i];
-      const at = (o, d) => { const v = new Float32Array(n); for (let i = 0; i < n; i++) v[i] = o[i] + d; return v; };
-      const lx = ex(TE.L), ly = ey(TE.L), qx = ex(TE.R), qy = ey(TE.R);
-      let back = loop ? qx(0).toFixed(2) + "," + qy(0).toFixed(2) + " " : "";
-      for (let i = n - 1; i >= 0; i--) back += qx(i).toFixed(2) + "," + qy(i).toFixed(2) + " ";
-      let s = `<polygon points="${pts2(lx, ly, 0, n - 1)}${back}" fill="var(--surface-2)" stroke="var(--line-2)" stroke-width="0.8" stroke-linejoin="round"/>`;
-      // cordoli: striscia bianca e rossa larga 1,2 m a cavallo del bordo
-      for (const [o, k, d] of [[TE.L, TE.kL, 0.15], [TE.R, TE.kR, -0.15]]) {
-        const c = at(o, d), cx = ex(c), cy = ey(c);
-        for (let a = 0; a < n; a++) {
-          if (!k[a] || (a > 0 && k[a - 1])) continue;
-          let b = a; while (b + 1 < n && k[b + 1]) b++;
-          const p = pts2(cx, cy, Math.max(0, a - 1), Math.min(n - 1, b + 1));
-          s += `<polyline points="${p}" fill="none" stroke="#f2f2f2" stroke-width="1.2"/><polyline points="${p}" fill="none" stroke="#d8202a" stroke-width="1.2" stroke-dasharray="1.2 1.2"/>`;
-          a = b;
-        }
-      }
-      return s;
-    }
-    const edgeNote = TE.real ? "bordi e cordoli dal gioco" : "bordi pista indicativi";
     function drawTraj() {
       const pts2 = (fx, fy, a, b) => {
         let s = "";
         for (let i = a; i <= b; i++) s += fx(i).toFixed(2) + "," + fy(i).toFixed(2) + " ";
-        if (loop && b === n - 1) s += fx(0).toFixed(2) + "," + fy(0).toFixed(2) + " "; // chiude l'anello
         return s;
       };
-      const ax = (i) => PA.x[i], ay = (i) => -PA.z[i], bx = (i) => PB.x[i], by = (i) => -PB.z[i];
+      const ax = (i) => A.x[i], ay = (i) => -A.z[i], bx = (i) => B.x[i], by = (i) => -B.z[i];
       const ln = `fill="none" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"`;
-      let s = TE.real ? realTrack(pts2) : `<polyline points="${pts2(midX, midY, 0, n - 1)}" fill="none" stroke="var(--line-2)" stroke-width="${TRACK_W + 0.8}" stroke-linejoin="round"/>
-        <polyline points="${pts2(midX, midY, 0, n - 1)}" fill="none" stroke="var(--surface-2)" stroke-width="${TRACK_W}" stroke-linejoin="round"/>`;
-      s += `<rect x="${(midX(0) - 0.6).toFixed(2)}" y="${(midY(0) - TRACK_W / 2).toFixed(2)}" width="1.2" height="${TRACK_W}" fill="var(--text)" opacity="0.6"
+      let s = `<polyline points="${pts2(midX, midY, 0, n - 1)}" fill="none" stroke="var(--line-2)" stroke-width="${TRACK_W + 0.8}" stroke-linejoin="round"/>
+        <polyline points="${pts2(midX, midY, 0, n - 1)}" fill="none" stroke="var(--surface-2)" stroke-width="${TRACK_W}" stroke-linejoin="round"/>
+        <rect x="${(midX(0) - 0.6).toFixed(2)}" y="${(midY(0) - TRACK_W / 2).toFixed(2)}" width="1.2" height="${TRACK_W}" fill="var(--text)" opacity="0.6"
           transform="rotate(${((Math.atan2(midY(1) - midY(0), midX(1) - midX(0)) * 180) / Math.PI).toFixed(1)} ${midX(0).toFixed(2)} ${midY(0).toFixed(2)})"/>`;
       if (tmode === "drv") {
-        for (const d of XD) s += `<polyline points="${pts2((i) => d.P.x[i], (i) => -d.P.z[i], 0, n - 1)}" stroke="${d.c}" stroke-width="2" ${ln}/>`;
+        for (const d of XD) s += `<polyline points="${pts2((i) => d.T.x[i], (i) => -d.T.z[i], 0, n - 1)}" stroke="${d.c}" stroke-width="2" ${ln}/>`;
         s += `<polyline points="${pts2(bx, by, 0, n - 1)}" stroke="var(--purple)" stroke-width="2.4" ${ln}/>
           <polyline points="${pts2(ax, ay, 0, n - 1)}" stroke="var(--accent)" stroke-width="2.4" ${ln}/>`;
       } else {
         // verde gas pieno, rosso freno, bianco rilascio o gas parziale
-        // (oppure, per le gomme, verde corretto, giallo al limite, rosso troppo)
-        const tyr = tmode === "tyr";
-        const cat = tyr ? (d, i) => d.S.lvl[i] : ({ T }, i) => (T.brk[i] > 0.05 ? 2 : T.thr[i] >= 0.95 ? 0 : 1);
-        const PC = ["var(--green)", tyr ? "#facc15" : "#e8ecf3", "var(--red)"];
+        const cat = (T, i) => (T.brk[i] > 0.05 ? 2 : T.thr[i] >= 0.95 ? 0 : 1);
+        const PC = ["var(--green)", "#e8ecf3", "var(--red)"];
         const runs = (T, fx, fy, extra) => {
           let out = "", a = 0;
           for (let i = 1; i <= n; i++) {
@@ -678,17 +357,16 @@
           return out;
         };
         // tu linea piena, il riferimento tratteggiato, gli altri piloti a puntini (sotto a tutti)
-        for (const d of XD) s += runs(d, (i) => d.P.x[i], (i) => -d.P.z[i], `stroke-width="1.8" stroke-dasharray="1.5 3.5"`);
-        s += runs(DR[1], bx, by, `stroke-width="2" stroke-dasharray="5 4"`) + runs(DR[0], ax, ay, `stroke-width="2.6"`);
+        for (const d of XD) s += runs(d.T, (i) => d.T.x[i], (i) => -d.T.z[i], `stroke-width="1.8" stroke-dasharray="1.5 3.5"`);
+        s += runs(B, bx, by, `stroke-width="2" stroke-dasharray="5 4"`) + runs(A, ax, ay, `stroke-width="2.6"`);
       }
       // pallini (il tuo sopra a tutti); nomi e dati stanno fissi nel riquadro a lato
       for (let k = DR.length - 1; k >= 0; k--) s += `<circle id="trajD${k}" fill="${DR[k].c}" stroke="var(--bg)"/>`;
       document.getElementById("cmpTraj").innerHTML = s;
       document.getElementById("trajLeg").innerHTML = (tmode === "drv"
         ? `<span><i class="sw me"></i>${esc(me.nick)}</span><span><i class="sw ref"></i>${esc(ref.nick)}</span>${xLeg()}`
-        : tmode === "tyr" ? `<span><i class="sq" style="background:var(--green)"></i>gomme corrette</span><span><i class="sq" style="background:#facc15"></i>al limite</span><span><i class="sq" style="background:var(--red)"></i>strisciano troppo</span><span>${DR.every((d) => d.S.real) ? "misura del gioco" : "stima da volante e traiettoria"}${view === "3d" ? "" : ` · linea piena ${esc(me.nick)}, tratteggio ${esc(ref.nick)}`}</span>`
         : `<span><i class="sq" style="background:var(--green)"></i>gas pieno</span><span><i class="sq" style="background:#e8ecf3"></i>rilascio / parziale</span><span><i class="sq" style="background:var(--red)"></i>freno</span><span>${view === "3d" ? "" : `linea piena ${esc(me.nick)}, tratteggio ${esc(ref.nick)}${XD.length ? `, puntini ${XD.map((d) => esc(d.nick)).join(" / ")}` : ""}`}</span>`) +
-        `<span class="traj-note">${v3err ? "3D non disponibile su questo dispositivo · " : ""}${view === "3d" ? (!v3 ? "caricamento 3D…" : `${hasY ? `${edgeNote} · altezza dal gioco` : "pista piatta: giri registrati senza altezza"} · paesaggio di fantasia`) : edgeNote}</span>`;
+        `<span class="traj-note">${v3err ? "3D non disponibile su questo dispositivo · " : ""}${view === "3d" ? (!v3 ? "caricamento 3D…" : hasY ? "bordi pista indicativi · altezza dal gioco" : "pista piatta: giri registrati senza altezza") : "bordi pista indicativi"}</span>`;
       setView(tv.cx, tv.cy, tv.w);
       placeDots();
     }
@@ -740,22 +418,20 @@
       if (!box) return;
       box.innerHTML = DR.map((d) => `<i style="background:${d.c}"></i><b style="color:${d.c}">${esc(d.nick)}</b>` +
         `<span class="td-g"></span><span class="td-r"></span><span><span class="td-v"></span><small> km/h</small></span>` +
-        `<span class="td-w" style="color:${d.c}" title="${d.T.wheel ? `Volante da ${Math.round(d.T.wheel)}°` : "Gradi del volante non registrati in questo giro: sterzo in percentuale"}">${WHEEL_SVG}<em></em></span><span class="td-s" title="Gomme: ${d.S.real ? "misura del gioco" : "stima da volante e traiettoria"}"></span>`).join("");
+        `<span class="td-w" style="color:${d.c}" title="${d.T.wheel ? `Volante da ${Math.round(d.T.wheel)}°` : "Gradi del volante non registrati in questo giro: sterzo in percentuale"}">${WHEEL_SVG}<em></em></span>`).join("");
       const q = (s) => [...box.querySelectorAll(s)];
-      const g = q(".td-g"), r = q(".td-r"), v = q(".td-v"), w = q(".td-w g.rot"), s = q(".td-w em"), m = q(".td-w .wgear"), y = q(".td-s");
-      boxRows = DR.map((_, k) => ({ g: g[k], r: r[k], v: v[k], w: w[k], s: s[k], m: m[k], y: y[k] }));
+      const g = q(".td-g"), r = q(".td-r"), v = q(".td-v"), w = q(".td-w g.rot"), s = q(".td-w em"), m = q(".td-w .wgear");
+      boxRows = DR.map((_, k) => ({ g: g[k], r: r[k], v: v[k], w: w[k], s: s[k], m: m[k] }));
     }
     const setTxt = (e, t) => { if (e.textContent !== t) e.textContent = t; };
     function updateBox() {
       if (!boxRows) buildBox();
       if (!boxRows) return;
       DR.forEach((d, k) => {
-        const f = fi(d), row = boxRows[k];
-        let ci = Math.round(f), lp = rt == null ? 0 : where(d).lap;
-        if (ci >= n) { ci = 0; lp++; } // sul traguardo
+        const f = fi(d), ci = Math.round(f), row = boxRows[k];
         let dd;
         if (rt == null) dd = k === 1 ? -D[cur] : d.T.t[cur] - B.t[cur]; // il riferimento si confronta con te
-        else { const r = DR[k === 1 ? 0 : 1], R = r.T; dd = (d.T.t[ci] - d.T.t[rc0] + lp * d.lt) - (R.t[ci] - R.t[rc0] + lp * r.lt); } // distacco accumulato dalla partenza, giri compresi
+        else { const R = k === 1 ? A : B; dd = (d.T.t[ci] - d.T.t[rc0]) - (R.t[ci] - R.t[rc0]); } // distacco accumulato dalla partenza
         setTxt(row.g, `${dd >= 0 ? "+" : "−"}${Math.abs(dd).toFixed(3)}`);
         row.g.style.color = col(dd);
         setTxt(row.r, gearTxt(d.T.gear[ci]));
@@ -765,9 +441,6 @@
         const st = lerpA(d.T.steer, f), deg = (st * (d.T.wheel || 450)) / 2;
         row.w.setAttribute("transform", `rotate(${deg.toFixed(1)})`);
         const side = Math.abs(st) < 0.01 ? "" : st > 0 ? " dx" : " sx";
-        const tl = d.S.lvl[ci], tc = `td-s l${tl}`;
-        setTxt(row.y, tl ? { u: "sottosterzo", o: "sovrasterzo", b: "bloccaggio", p: "pattina" }[d.S.kind[ci]] : "gomme ok");
-        if (row.y.className !== tc) row.y.className = tc;
         setTxt(row.s, d.T.wheel ? `${Math.abs(Math.round(deg))}°${side}` : `${Math.round(Math.abs(st) * 100)}%${side}`);
       });
     }
@@ -779,31 +452,26 @@
       set("cmpDot", mxf(f0), myf(f0));
       DR.forEach((d, k) => {
         const f = fi(d);
-        if (view === "2d") set("trajD" + k, lerpA(d.P.x, f), -lerpA(d.P.z, f));
+        if (view === "2d") set("trajD" + k, lerpA(d.T.x, f), -lerpA(d.T.z, f));
         const m = k && document.getElementById("mapD" + k);
         if (m) { const on = rt != null; if ((m.style.display !== "none") !== on) m.style.display = on ? "" : "none"; if (on) set("mapD" + k, mxf(f), myf(f)); }
       });
       updateBox();
       if (view === "3d") render3d(dt);
-      if (mview === "3d") renderMap3d();
     }
 
     // i pallini restano sempre al centro: è la pista a scorrere sotto (in riproduzione segue la tua auto)
     const center = () => {
       if (rt == null) return setView(midX(cur), midY(cur), tv.w);
       const f = fi(DR[0]);
-      setView(lerpA(PA.x, f), -lerpA(PA.z, f), tv.w);
+      setView(lerpA(A.x, f), -lerpA(A.z, f), tv.w);
     };
 
-    // ---- riproduzione: le auto partono insieme dal punto del pallino e vanno ognuna col suo tempo vero.
-    // Sul giro intero non si ferma: quando la tua auto taglia il traguardo tutte ripartono insieme da lì, come a inizio giro.
-    // Con una curva scelta finisce in fondo alla curva.
-    // Con l'ingegnere (eng) il giro è a pezzi: leg = { to: dove fermarsi, spd: velocità, done: cosa fare dopo }
-    let rt = null, rc0 = 0, raf = 0, rlast = 0, rspd = 1, eng = null, leg = null;
+    // ---- riproduzione: le auto partono insieme dal punto del pallino e vanno ognuna col suo tempo vero
+    let rt = null, rc0 = 0, raf = 0, rlast = 0, rspd = 1;
     const SPDS = [0.5, 1, 2, 4];
-    // f tra n-1 e n = i metri tra l'ultimo punto e il traguardo
-    const lerpA = (a, f) => { const i = Math.min(n - 1, Math.floor(f)), j = i + 1 < n ? i + 1 : loop ? 0 : n - 1; return a[i] + (a[j] - a[i]) * (f - i); };
-    const mxf = (f) => ox + (lerpA(PB.x, f) - mnx) * k, myf = (f) => oy + (mxz - lerpA(PB.z, f)) * k;
+    const lerpA = (a, f) => { const i = Math.floor(f), j = Math.min(n - 1, i + 1); return a[i] + (a[j] - a[i]) * (f - i); };
+    const mxf = (f) => ox + (lerpA(B.x, f) - mnx) * k, myf = (f) => oy + (mxz - lerpA(B.z, f)) * k;
     // indice (con la virgola) dove si trova il pilota quando il suo tempo sul giro è tm
     function idxAt(T, tm) {
       const t = T.t;
@@ -813,16 +481,8 @@
       while (hi - lo > 1) { const m = (lo + hi) >> 1; if (t[m] <= tm) lo = m; else hi = m; }
       return lo + (tm - t[lo]) / Math.max(1e-6, t[hi] - t[lo]);
     }
-    // dove si trova il pilota: indice (con la virgola) e giri completati
-    const looping = () => loop && sel === null && !eng;
-    function where(d) {
-      const t = d.T.t;
-      if (!looping()) return { f: idxAt(d.T, t[rc0] + rt), lap: 0 };
-      const tm = t[rc0] - t[0] + rt, lap = Math.floor(tm / d.lt), u = tm - lap * d.lt, end = t[n - 1] - t[0];
-      return { f: u > end ? n - 1 + Math.min(0.9999, (u - end) / (d.lt - end)) : idxAt(d.T, t[0] + u), lap };
-    }
-    const fi = (d) => (rt == null ? cur : where(d).f);
-    const rEnd = () => (sel !== null && !eng ? r1 : n - 1);
+    const fi = (d) => (rt == null ? cur : idxAt(d.T, d.T.t[rc0] + rt));
+    const rEnd = () => (sel !== null ? r1 : n - 1);
     function playBtn() {
       const b = document.getElementById("trajPlay");
       if (!b) return;
@@ -832,8 +492,8 @@
     }
     function startReplay() {
       const end = rEnd();
-      if (rt == null) { rc0 = looping() || cur < end - 2 ? cur : sel !== null ? r0 : 0; rt = 0; }
-      else if (!looping() && DR.every((d) => fi(d) >= end - 0.01)) rt = 0; // finita: si riparte dallo stesso punto
+      if (rt == null) { rc0 = cur < end - 2 ? cur : sel !== null ? r0 : 0; rt = 0; }
+      else if (DR.every((d) => fi(d) >= end - 0.01)) rt = 0; // finita: si riparte dallo stesso punto
       rlast = performance.now();
       raf = requestAnimationFrame(tick);
       playBtn();
@@ -845,101 +505,15 @@
       if (!document.body.contains(el) || el._cmpGen !== gen) { raf = 0; return; }
       const dt = Math.min(0.1, (now - rlast) / 1000);
       rlast = now;
-      rt += dt * rspd * (!leg ? 1 : typeof leg.spd === "function" ? leg.spd(fi(DR[0])) : leg.spd);
-      let arrived = false;
-      if (leg && fi(DR[0]) >= leg.to - 0.01) { rt = A.t[leg.to] - A.t[rc0]; arrived = true; } // fermo esattamente sul punto
-      if (looping()) {
-        // traguardo della tua auto: nuovo giro per tutti, le distanze si azzerano
-        const left = DR[0].lt - (A.t[rc0] - A.t[0]);
-        if (rt >= left) { lapDone(); rt = Math.min(rt - left, 0.2); rc0 = 0; }
-      }
+      rt += dt * rspd;
       const end = rEnd();
-      const ri = Math.round(fi(DR[0])), i = looping() ? ri % n : Math.max(0, Math.min(end, ri));
+      const i = Math.max(0, Math.min(end, Math.round(fi(DR[0]))));
       if (i !== cur) { cur = i; cursorUi(i); }
-      if (view === "2d") { const f = fi(DR[0]); setView(lerpA(PA.x, f), -lerpA(PA.z, f), tv.w, true); }
+      if (view === "2d") { const f = fi(DR[0]); setView(lerpA(A.x, f), -lerpA(A.z, f), tv.w, true); }
       placeDots(dt);
-      if (arrived) { const f = leg.done; leg = null; raf = 0; playBtn(); f(); return; }
-      if (!looping() && DR.every((d) => fi(d) >= end - 0.01)) { raf = 0; playBtn(); return; }
+      if (DR.every((d) => fi(d) >= end - 0.01)) { raf = 0; playBtn(); return; }
       raf = requestAnimationFrame(tick);
     }
-
-    // distacchi di fine giro, mostrati per un attimo mentre le auto ripartono insieme
-    let toastT = 0;
-    function lapDone() {
-      const b = document.getElementById("trajToast");
-      if (!b || rc0 !== 0) return; // partiti a metà giro: il distacco non sarebbe quello del giro
-      b.innerHTML = `🏁 ${DR.slice(1).map((d) => { const g = d.lt - DR[0].lt; return `<b style="color:${d.c}">${esc(d.nick)}</b> ${g > 0 ? "+" : "−"}${Math.abs(g).toFixed(3)}`; }).join(" · ")} · si riparte insieme`;
-      b.classList.add("on");
-      clearTimeout(toastT);
-      toastT = setTimeout(() => b.classList.remove("on"), 3000);
-    }
-
-    // ---- modalità ingegnere (engineer.js)
-    function openEng() {
-      if (!window.LMU_ENGINEER) return;
-      exitReplay();
-      if (sel !== null) select(sel);
-      const box = document.getElementById("engBox");
-      box.style.display = "";
-      trajP.classList.add("with-eng");
-      document.getElementById("trajEng").classList.add("on");
-      if (view !== "3d" && !v3err) setView3("3d");
-      eng = window.LMU_ENGINEER.create({
-        box, n, step, nick: esc(me.nick), refNick: esc(ref.nick),
-        corners: engCorners(), summary: engSummary(), tyres: tyreSummary(),
-        play(from, to, spd, done) {
-          cancelAnimationFrame(raf);
-          if (from != null || rt == null) { rc0 = from != null ? from : cur; rt = 0; }
-          leg = { to: Math.max(0, Math.min(n - 1, Math.round(to))), spd, done };
-          cur = Math.min(n - 1, Math.round(fi(DR[0])));
-          cursorUi(cur);
-          if (view === "2d") center(); else placeDots();
-          rlast = performance.now();
-          raf = requestAnimationFrame(tick);
-          playBtn();
-        },
-        pause: stopReplay,
-        moving: () => !!raf,
-        resume() { if (rt == null || !leg) return false; rlast = performance.now(); raf = requestAnimationFrame(tick); playBtn(); return true; },
-        here: () => fi(DR[0]),
-        close: closeEng,
-      });
-      resize3d();
-      if (!trajP.classList.contains("full")) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
-    function closeEng() {
-      if (!eng) return;
-      eng.dispose();
-      eng = leg = null;
-      exitReplay();
-      document.getElementById("engBox").style.display = "none";
-      trajP.classList.remove("with-eng");
-      document.getElementById("trajEng").classList.remove("on");
-      placeDots();
-      resize3d();
-    }
-
-    // ---- schermo intero: il pannello della traiettoria riempie lo schermo (dove il browser non lo permette, la pagina)
-    const trajP = el.querySelector(".cmp-traj");
-    const resize3d = () => requestAnimationFrame(() => { if (!raf) { if (view === "3d") render3d(); else center(); } });
-    function setFull(on) {
-      trajP.classList.toggle("full", on);
-      document.documentElement.classList.toggle("cmp-full", on);
-      const b = document.getElementById("trajFull");
-      b.classList.toggle("on", on);
-      b.textContent = on ? "✕" : "⛶";
-      b.setAttribute("aria-label", on ? "Esci dallo schermo intero" : "Schermo intero");
-      const fe = document.fullscreenElement || document.webkitFullscreenElement;
-      if (on && !fe) { const rq = trajP.requestFullscreen || trajP.webkitRequestFullscreen; if (rq) { const p = rq.call(trajP); if (p && p.catch) p.catch(() => {}); } }
-      if (!on && fe) { const p = (document.exitFullscreen || document.webkitExitFullscreen).call(document); if (p && p.catch) p.catch(() => {}); }
-      resize3d();
-    }
-    const onFs = () => {
-      if (!document.body.contains(trajP)) { document.removeEventListener("fullscreenchange", onFs); return; }
-      if (!document.fullscreenElement && trajP.classList.contains("full")) setFull(false); // uscito con Esc
-      else resize3d();
-    };
-    document.addEventListener("fullscreenchange", onFs);
 
     // ---- vista 3D (view3d.js con three.js, caricata solo la prima volta che si apre)
     let view = "2d", orb = 0, cpitch = 0.32, czi = 3, v3 = null, v3load = null, v3err = false;
@@ -954,12 +528,11 @@
       v3load = import("./view3d.js").then((m) => {
         if (el._cmpGen !== gen) return;
         v3 = m.create(document.getElementById("cmp3d"), {
-          n, step, A, B, mid: MID, loop, trackW: TRACK_W, edges: TE,
-          drivers: DR.map((d) => ({ T: d.T, P: d.P, lvl: d.S.lvl, color: cssColor(d.c), nick: d.nick })),
-          colors: { green: cssColor("var(--green)"), red: cssColor("var(--red)") },
+          n, step, A, B, trackW: TRACK_W,
+          drivers: DR.map((d) => ({ T: d.T, color: cssColor(d.c), nick: d.nick })),
+          colors: { sky: cssColor("var(--bg-2)"), ground: "#1c2a22", road: "#3a3f48", green: cssColor("var(--green)"), red: cssColor("var(--red)") },
         });
-        const prev = el._cmpDispose;
-        el._cmpDispose = () => { if (prev) prev(); v3.dispose(); };
+        el._cmpDispose = () => v3 && v3.dispose();
         drawTraj();
       }).catch((e) => {
         console.error("Vista 3D non disponibile", e);
@@ -975,80 +548,6 @@
       el.querySelectorAll("#trajView button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
       if (v === "3d") load3d();
       drawTraj();
-    }
-
-    // ---- mappa 3D: la pista intera con le altezze (trackmap3d.js, caricata la prima volta che si accende)
-    let mview = "2d", m3 = null, m3load = null, m3err = false;
-    const mapY = (() => {
-      const w = DR.filter((d) => d.P.y);
-      if (!w.length) return null;
-      const y = new Float64Array(n);
-      for (let i = 0; i < n; i++) { let s = 0; for (const d of w) s += d.P.y[i]; y[i] = s / w.length; }
-      return y;
-    })();
-    function renderMap3d() {
-      if (!m3 || mview !== "3d") return;
-      const on = rt != null; // gli altri piloti solo in riproduzione, come sulla mappa 2D
-      m3.render({ dots: DR.map((d, k) => ({ f: fi(d), color: cssColor(d.c), show: k === 0 || on })) });
-      mapNote();
-    }
-    // altezza della macchina (il tuo pallino) sopra il punto più basso della pista
-    const mapYMin = mapY ? mapY.reduce((a, b) => Math.min(a, b), Infinity) : 0;
-    function carHeight() {
-      return lerpA(mapY, fi(DR[0])) - mapYMin;
-    }
-    // colori dei microsettori e numeri delle curve, come nella mappa 2D
-    function paint3d() {
-      if (!m3) return;
-      const bg = m3.color(cssColor("var(--bg-2)")), gray = m3.color(cssColor("var(--line-2)"));
-      const cols = MS.map((m, i) => {
-        const c = m3.color(cssColor(col(gv(m))));
-        return sel === null || sel === i ? c : c.lerp(bg, 0.7);
-      });
-      const at = new Int32Array(n).fill(-1);
-      MS.forEach((m, i) => { for (let j = m.a; j < m.b && j < n; j++) at[j] = i; });
-      m3.setColors((i) => (at[i] >= 0 ? cols[at[i]] : gray));
-      m3.setLabels(MS.map((m, i) => (m.apex == null ? null : { i: m.apex, text: sel === i && m.real ? `${i + 1} · ${m.real}` : `${i + 1}`, on: sel === i })).filter(Boolean));
-      renderMap3d();
-    }
-    function mapNote() {
-      const note = document.getElementById("mapNote"), exb = document.getElementById("mapEx");
-      const on = mview === "3d";
-      note.style.display = on ? "" : "none";
-      exb.style.display = on && m3 && mapY && m3.drop > 0.5 ? "" : "none";
-      if (!on) return;
-      if (!m3) { note.textContent = m3err ? "3D non disponibile su questo dispositivo" : "caricamento 3D…"; return; }
-      exb.textContent = `altezze ×${m3.ex}`;
-      note.textContent = !mapY ? "pista piatta: giri registrati senza altezza" : `dislivello ${Math.round(m3.drop)} m · macchina a ${Math.round(carHeight())} m${m3.ex > 1 ? ` · altezze esagerate ×${m3.ex}` : ""}`;
-    }
-    function loadMap3d() {
-      if (m3 || m3load) return;
-      m3load = import("./trackmap3d.js").then((m) => {
-        if (el._cmpGen !== gen) return;
-        const css = (v) => cssColor(`var(${v})`);
-        m3 = m.create(document.getElementById("cmpMap3d"), {
-          n, closed: loop, X: PB.x, Z: PB.z, Y: mapY,
-          colors: { base: css("--bg-2"), grid: css("--line"), shadow: "#000000", curtain: css("--muted"), text: css("--text"), muted: css("--muted"), halo: css("--bg") },
-        });
-        const prev = el._cmpDispose;
-        el._cmpDispose = () => { if (prev) prev(); m3.dispose(); };
-        paint3d();
-        mapNote();
-      }).catch((e) => {
-        console.error("Mappa 3D non disponibile", e);
-        m3err = true;
-        mapNote();
-      });
-    }
-    function setMapView(v) {
-      mview = v;
-      document.getElementById("cmpMap").style.display = v === "3d" ? "none" : "";
-      document.getElementById("cmpMap3d").style.display = v === "3d" ? "" : "none";
-      el.querySelector(".cmp-map").classList.toggle("is3d", v === "3d");
-      el.querySelectorAll("#mapView button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
-      try { localStorage.setItem("lmu-map-view", v); } catch (e) { /* niente memoria: si riparte dal 2D */ }
-      if (v === "3d") { loadMap3d(); renderMap3d(); }
-      mapNote();
     }
 
     function fitRange(a, b) {
@@ -1187,58 +686,24 @@
       const ap = m.apex, lo = Math.max(0, ap - W2), hi = Math.min(n - 1, ap + W2);
       let bs = null;
       for (let i = m.a; i <= ap; i++) if (T.brk[i] > 0.1) { bs = i; break; }
-      let peak = 0, br = null, ip = bs;
-      if (bs != null) for (let i = bs; i <= hi; i++) { if (T.brk[i] > peak) { peak = T.brk[i]; ip = i; } if (T.brk[i] > 0.05) br = i; }
+      let peak = 0, br = null;
+      if (bs != null) for (let i = bs; i <= hi; i++) { peak = Math.max(peak, T.brk[i]); if (T.brk[i] > 0.05) br = i; }
       let vmin = Infinity, iv = ap, gear = 99;
       for (let i = lo; i <= hi; i++) { if (T.speed[i] < vmin) { vmin = T.speed[i]; iv = i; } if (T.gear[i] > 0) gear = Math.min(gear, T.gear[i]); }
       let full = null;
       for (let i = iv; i <= m.b; i++) if (T.thr[i] >= 0.95) { full = i; break; }
-      let coast = 0, ic = null; // metri senza gas né freno (sopra 60 km/h) fino al gas pieno
-      for (let i = m.a; i <= (full ?? m.b); i++) if (T.thr[i] < 0.05 && T.brk[i] < 0.05 && T.speed[i] > 60) { coast += step; if (ic == null) ic = i; }
+      let coast = 0; // metri senza gas né freno (sopra 60 km/h) fino al gas pieno
+      for (let i = m.a; i <= (full ?? m.b); i++) if (T.thr[i] < 0.05 && T.brk[i] < 0.05 && T.speed[i] > 60) coast += step;
       return {
         bp: bs == null ? null : (ap - bs) * step, peak, rel: br == null ? null : (ap - br) * step,
         vmin, gear: gear === 99 ? null : gear, full: full == null ? null : (full - ap) * step, coast,
         vout: T.speed[Math.min(m.b, ap + EXIT, n - 1)],
         tIn: T.t[ap] - T.t[m.a], tOut: T.t[m.b] - T.t[ap],
-        ib: bs, ip, ir: br, iv, ig: full, ic, // punti della pista, per farli vedere
       };
-    }
-    // gomme in una curva: metri al limite e oltre, il punto peggiore e in che fase
-    function cornerTyre(d, m) {
-      const { us, lvl, kind } = d.S, T = d.T, o = { m1: 0, m2: 0, mo: 0, ml: 0, mp: 0, max: 0, i: null };
-      for (let i = m.a; i <= m.b; i++) {
-        const k = kind[i];
-        if (k === "u") { if (lvl[i] === 2) o.m2 += step; else o.m1 += step; }
-        if (k === "o") o.mo += step;
-        if (k === "b" && lvl[i] === 2) o.ml += step;
-        if (k === "p" && lvl[i] === 2) o.mp += step;
-        if (us[i] > o.max) { o.max = us[i]; o.i = i; }
-      }
-      o.v = o.m2 >= 20 ? 2 : o.m2 >= 10 || o.m1 + o.m2 >= 40 ? 1 : 0;
-      o.ph = o.i == null ? "mid" : T.brk[o.i] > 0.05 ? "in" : T.thr[o.i] > 0.4 ? "out" : "mid";
-      o.first = (k, l = 2) => { for (let i = m.a; i <= m.b; i++) if (kind[i] === k && lvl[i] >= l) return i; return m.apex; };
-      return o;
-    }
-    const TYRE_V = ["corretto", "al limite", "troppo"], TYRE_C = ["var(--green)", "#facc15", "var(--red)"];
-    const PHASE = { in: "in ingresso", mid: "a centro curva", out: "in uscita" };
-    const US_ADV = {
-      in: "Stai ancora frenando con molto volante: togli freno mano a mano che giri, oppure stacca un filo prima. Aggiungere volante non serve.",
-      mid: "Porta un po' meno velocità all'inserimento e togli qualche grado di volante: la gomma riprende grip e l'auto gira di più.",
-      out: "Apri il gas con il volante più dritto: adesso spingi mentre le anteriori stanno già strisciando.",
-    };
-    // frasi sulle gomme di S in una curva (tS, tF = cornerTyre): [argomento, cosa succede, consiglio, punto]
-    function tyreFinds(tS, tF, sN, fN) {
-      const out = [];
-      if (tS.v === 2) out.push(["Gomme", `Sottosterzo ${PHASE[tS.ph]}: ${sN} fa strisciare le anteriori per ${Math.round(tS.m2)} m, fino a ${tS.max.toFixed(1)}° di troppo (${fN}: ${tF.m2 ? Math.round(tF.m2) + " m" : "niente"}). Scalda e consuma le anteriori senza girare di più.`, US_ADV[tS.ph], tS.i]);
-      if (tS.mo >= 15) out.push(["Gomme", `Sovrasterzo: il posteriore di ${sN} scivola per ${Math.round(tS.mo)} m e va tenuto con il volante. Consuma le posteriori.`, `Sii più dolce con gas e rilascio del freno: il posteriore parte quando il peso si sposta di colpo.`, tS.first("o", 1), "Sovrasterzo"]);
-      if (tS.ml >= 5) out.push(["Gomme", `${sN} blocca le ruote in frenata per ${Math.round(tS.ml)} m: si rischia di spiattellare la gomma.`, `Alleggerisci prima il pedale mentre la velocità scende.`, tS.first("b"), "Bloccaggio"]);
-      if (tS.mp >= 10) out.push(["Gomme", `${sN} fa pattinare le posteriori in uscita per ${Math.round(tS.mp)} m.`, `Apri il gas più progressivo, o esci con una marcia più lunga.`, tS.first("p"), "Pattinamento"]);
-      return out;
     }
     const r5 = (v) => Math.max(5, Math.round(v / 5) * 5);
     const kmhT = (v) => `${Math.round(v)} km/h`;
-    // S = chi è più lento nella curva, F = chi è più veloce; sN/fN già pronti per l'HTML.
-    // Ritorna [argomento, cosa succede, consiglio] e, se serve, punto della pista e spiegazione lunga (MORE di engineer.js)
+    // S = chi è più lento nella curva, F = chi è più veloce; sN/fN già pronti per l'HTML. Ritorna [argomento, cosa succede, consiglio]
     function diagnose(S, F, sN, fN, lat) {
       const out = [];
       const dIn = S.tIn - F.tIn, dOut = S.tOut - F.tOut;
@@ -1248,96 +713,21 @@
         if (d >= 8 && dIn > 0.02) out.push(["Staccata", `${sN} frena ${Math.round(d)} m prima di ${fN} (a ${Math.round(S.bp)} m dall'apice contro ${Math.round(F.bp)} m).`, `Ritarda la staccata di circa ${r5(d / 2)} m, poi avvicinati al punto di ${fN}.`]);
         else if (d <= -8 && S.vmin < F.vmin - 3) {
           overbrake = true;
-          out.push(["Staccata", `${sN} stacca ${Math.round(-d)} m più tardi ma all'apice è più lento (${kmhT(S.vmin)} contro ${kmhT(F.vmin)}): la frenata è troppo lunga o troppo forte nel finale.`, `Stacca un filo prima e rilascia il freno più dolcemente: conta la velocità a centro curva, non solo il punto di staccata.`, S.iv, "Staccata tardi"]);
+          out.push(["Staccata", `${sN} stacca ${Math.round(-d)} m più tardi ma all'apice è più lento (${kmhT(S.vmin)} contro ${kmhT(F.vmin)}): la frenata è troppo lunga o troppo forte nel finale.`, `Stacca un filo prima e rilascia il freno più dolcemente: conta la velocità a centro curva, non solo il punto di staccata.`]);
         }
       } else if (S.bp != null && F.bp == null && dIn > 0.02) out.push(["Staccata", `${sN} tocca il freno, ${fN} la fa senza frenare.`, `Prova a farla solo alzando il piede, o con una frenata appena accennata.`]);
-      if (S.bp != null && F.bp != null && F.peak - S.peak >= 0.15 && dIn > 0.02) out.push(["Freno", `${sN} preme il freno al massimo al ${Math.round(S.peak * 100)}% contro il ${Math.round(F.peak * 100)}% di ${fN}.`, `Frena più forte subito all'inizio della staccata: così puoi staccare più tardi.`]);
+      if (S.bp != null && F.bp != null && F.peak - S.peak >= 0.15 && dIn > 0.02) out.push(["Freno", `Pressione massima sul freno ${Math.round(S.peak * 100)}% contro ${Math.round(F.peak * 100)}% di ${fN}.`, `Frena più forte subito all'inizio della staccata: così puoi staccare più tardi.`]);
       if (S.rel != null && F.rel != null && S.rel - F.rel >= 10 && S.vmin < F.vmin - 2) out.push(["Rilascio freno", `${sN} lascia il freno ${Math.round(S.rel - F.rel)} m prima di ${fN} (${Math.round(S.rel)} m prima dell'apice).`, `Trascina un filo di freno fino all'inserimento (trail braking): l'auto gira meglio e porti più velocità in curva.`]);
-      if (S.coast - F.coast >= 10 && (dIn > 0.02 || dOut > 0.02)) out.push(["Senza pedali", `${sN} fa ${Math.round(S.coast)} m senza gas né freno (${fN}: ${Math.round(F.coast)} m).`, `Passa dal freno al gas senza pause: il tratto "in folle" è tempo perso.`]);
-      if (S.vmin < F.vmin - 3 && !overbrake) out.push(["Centro curva", `Velocità minima di ${sN} ${kmhT(S.vmin)} contro ${kmhT(F.vmin)} di ${fN}.`, `Porta più velocità in percorrenza: ${fN} dimostra che la curva tiene ${Math.round(F.vmin - S.vmin)} km/h in più.`]);
-      else if (S.vmin > F.vmin + 3 && dOut > 0.03 && S.vout < F.vout - 2) out.push(["Centro curva", `${sN} entra più veloce (${kmhT(S.vmin)} contro ${kmhT(F.vmin)}) ma lo paga in uscita.`, `Sacrifica un po' l'ingresso: con una curva più "a V" riapri prima il gas.`, S.iv, "Troppo ingresso"]);
-      if (S.full != null && F.full != null && S.full - F.full >= 10 && dOut > 0.02) out.push(["Gas", `${sN} dà gas pieno ${Math.round(S.full - F.full)} m più tardi di ${fN} (a ${Math.round(S.full)} m dall'apice contro ${Math.round(F.full)} m).`, `Anticipa l'apertura del gas: raddrizza prima il volante per poterlo fare.`]);
+      if (S.coast - F.coast >= 10 && (dIn > 0.02 || dOut > 0.02)) out.push(["Senza pedali", `${Math.round(S.coast)} m senza gas né freno (${fN}: ${Math.round(F.coast)} m).`, `Passa dal freno al gas senza pause: il tratto "in folle" è tempo perso.`]);
+      if (S.vmin < F.vmin - 3 && !overbrake) out.push(["Centro curva", `Velocità minima ${kmhT(S.vmin)} contro ${kmhT(F.vmin)} di ${fN}.`, `Porta più velocità in percorrenza: ${fN} dimostra che la curva tiene ${Math.round(F.vmin - S.vmin)} km/h in più.`]);
+      else if (S.vmin > F.vmin + 3 && dOut > 0.03 && S.vout < F.vout - 2) out.push(["Centro curva", `${sN} entra più veloce (${kmhT(S.vmin)} contro ${kmhT(F.vmin)}) ma lo paga in uscita.`, `Sacrifica un po' l'ingresso: con una curva più "a V" riapri prima il gas.`]);
+      if (S.full != null && F.full != null && S.full - F.full >= 10 && dOut > 0.02) out.push(["Gas", `Gas pieno ${Math.round(S.full - F.full)} m più tardi di ${fN} (a ${Math.round(S.full)} m dall'apice contro ${Math.round(F.full)} m).`, `Anticipa l'apertura del gas: raddrizza prima il volante per poterlo fare.`]);
       else if (S.full == null && F.full != null && dOut > 0.02) out.push(["Gas", `${sN} non arriva mai a gas pieno nel tratto, ${fN} sì, a ${Math.round(F.full)} m dall'apice.`, `Cerca un'uscita più pulita per poter aprire tutto il gas.`]);
-      if (S.vout < F.vout - 3 && dOut > 0.02) out.push(["Uscita", `${sN} esce a ${kmhT(S.vout)} contro ${kmhT(F.vout)} (100 m dopo l'apice): la differenza ce la si porta per tutto il rettilineo.`, `Pensa all'uscita prima che all'ingresso: apice un po' più tardi e gas prima, anche se progressivo.`]);
+      if (S.vout < F.vout - 3 && dOut > 0.02) out.push(["Uscita", `Esce a ${kmhT(S.vout)} contro ${kmhT(F.vout)} (100 m dopo l'apice): la differenza ce la si porta per tutto il rettilineo.`, `Pensa all'uscita prima che all'ingresso: apice un po' più tardi e gas prima, anche se progressivo.`]);
       if (S.gear != null && F.gear != null && S.gear !== F.gear && (dIn > 0.02 || dOut > 0.02)) out.push(["Marcia", `In curva ${sN} usa la ${S.gear}ª, ${fN} la ${F.gear}ª.`, S.gear < F.gear ? `Prova la ${F.gear}ª: meno pattinamento in uscita.` : `Prova a scalare fino alla ${F.gear}ª: più spinta in uscita.`]);
       if (lat) out.push(lat);
       if (!out.length) out.push(["In generale", `Il tempo si perde un po' ovunque (ingresso ${sign(dIn)}${Math.abs(dIn).toFixed(2)} s, uscita ${sign(dOut)}${Math.abs(dOut).toFixed(2)} s).`, `Guarda le due linee nella Traiettoria: la differenza è nei dettagli.`]);
       return out;
-    }
-    // tutto su una curva: chi è più lento (slowA = tu), numeri dei due, gomme dei due, cosa dire
-    function cornerReport(m) {
-      const a = cornerInfo(A, m), b = cornerInfo(B, m), ta = cornerTyre(DR[0], m), tb = cornerTyre(DR[1], m), slowA = m.g > 0;
-      const [S, F, sN, fN, tS, tF] = slowA ? [a, b, esc(me.nick), esc(ref.nick), ta, tb] : [b, a, esc(ref.nick), esc(me.nick), tb, ta];
-      // linea all'apice (la misura è sempre la tua rispetto al riferimento)
-      const L = lateralInfo(m.apex);
-      let lat = null;
-      if ((L.kind === "inside" || L.kind === "outside") && L.d >= 1.5) {
-        const ins = (L.kind === "inside") === slowA;
-        lat = ["Linea", `All'apice ${sN} è ${L.d.toFixed(1)} m più ${ins ? "interno" : "esterno"} di ${fN}.`,
-          ins ? `Forse chiudi troppo presto: allarga un filo l'ingresso per fare la curva più rotonda.` : `Stringi di più verso l'interno: strada più corta e uscita più dritta.`];
-      }
-      const tyre = tyreFinds(tS, tF, sN, fN);
-      let D2 = diagnose(S, F, sN, fN, lat);
-      if (tyre.length && D2[0][0] === "In generale") D2 = [];
-      return { a, b, ta, tb, slowA, S, F, sN, fN, D2: [...D2, ...tyre] };
-    }
-    // usura vera del giro (dal gioco), media ant. e post.
-    const wearTxt = (w) => `usura vera del giro: ant. ${((w[0] + w[1]) / 2).toFixed(2)}%, post. ${((w[2] + w[3]) / 2).toFixed(2)}%`;
-    function tyreSummary() {
-      const rows = DR.slice(0, 2).map((d) => {
-        let turn = 0, m2 = 0, m1 = 0, mo = 0;
-        for (let i = 0; i < n; i++) {
-          if (Math.abs(d.I.la[i]) > 0.45 * d.I.top) turn += step;
-          if (d.S.kind[i] === "u") { if (d.S.lvl[i] === 2) m2 += step; else m1 += step; }
-          if (d.S.kind[i] === "o") mo += step;
-        }
-        const pc = (100 * m2) / Math.max(1, turn), v = pc > 8 ? 2 : pc > 3 || (100 * (m1 + m2)) / Math.max(1, turn) > 25 ? 1 : 0;
-        const where = MS.filter((m) => m.apex != null).map((m) => ({ m, t: cornerTyre(d, m) })).filter((q) => q.t.v === 2).sort((p, q) => q.t.m2 - p.t.m2).slice(0, 3).map((q) => esc(q.m.real || q.m.name));
-        return `<p><b style="color:${d.c}">${esc(d.nick)}</b> sottosterzo <b style="color:${TYRE_C[v]}">${TYRE_V[v]}</b>: anteriori oltre il limite per ${Math.round(m2)} m (${pc.toFixed(0)}% della strada in curva)${mo >= 15 ? `, posteriore che scivola per ${Math.round(mo)} m` : ""}.${where.length ? ` Dove: ${where.join(", ")}.` : ""}${v === 2 ? " Così le anteriori si consumano più del necessario." : ""}${d.wear ? ` <span class="eng-note">(${wearTxt(d.wear)})</span>` : ""}</p>`;
-      });
-      return `<div class="eng-tyre"><span class="eng-t">Gomme</span>${rows.join("")}<p class="eng-note">${DR.slice(0, 2).every((d) => d.S.real) ? "Slittamento misurato dal gioco." : "Slittamento stimato da volante, velocità e traiettoria: i giri fatti con il tracker nuovo avranno quello vero del gioco."}</p></div>`;
-    }
-    function engSummary() {
-      const tags = {};
-      MS.forEach((m) => { if (m.apex != null && m.g > 0.02) new Set(cornerReport(m).D2.map((x) => x[0])).forEach((t) => { if (t !== "In generale") tags[t] = (tags[t] || 0) + 1; }); });
-      const top = Object.entries(tags).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([t, q]) => `${t.toLowerCase()} (${q} ${q === 1 ? "curva" : "curve"})`);
-      return top.length ? `<p>L'errore che torna più spesso: <b>${top.join(" e ")}</b>.</p>` : "";
-    }
-    // le curve pronte per l'ingegnere: ogni spiegazione ha il punto della pista dove si vede
-    const ENTRY = ["Staccata", "Freno", "Rilascio freno", "Senza pedali"];
-    function engCorners() {
-      return MS.map((m, i) => ({ m, i })).filter((q) => q.m.apex != null).map(({ m, i }) => {
-        const R = cornerReport(m), { a, b, ta, tb, slowA, S, F } = R, ap = m.apex;
-        const at = { "Staccata": S.ib, "Freno": S.ip, "Rilascio freno": S.ir, "Senza pedali": S.ic, "Centro curva": S.iv, "Gas": F.ig, "Uscita": Math.min(m.b, ap + EXIT, n - 1) };
-        const dIn = a.tIn - b.tIn, dOut = a.tOut - b.tOut;
-        const F0 = ([tag, txt, adv, p, key]) => ({ tag, txt, adv, key: key || tag, i: p ?? at[tag] ?? ap });
-        let finds = [];
-        if (slowA && m.g >= 0.02) finds = R.D2.map(F0);
-        else {
-          if (m.g <= -0.02) finds = R.D2.filter(([t]) => !["Gomme", "In generale", "Linea", "Marcia"].includes(t)).slice(0, 2).map((x) => ({ ...F0(x), adv: "Qui il vantaggio è tuo: continua così.", good: true }));
-          finds.push(...tyreFinds(ta, tb, esc(me.nick), esc(ref.nick)).map(F0));
-        }
-        // prima l'errore nella fase dove si perde di più, poi gli altri nell'ordine in cui si incontrano
-        finds.forEach((f) => (f.i = Math.max(m.a, Math.min(n - 1, f.i))));
-        finds.sort((p, q) => p.i - q.i);
-        if (slowA && finds.length > 1) {
-          const k = finds.findIndex((f) => (dIn >= dOut ? ENTRY : ["Gas", "Uscita", "Centro curva"]).includes(f.tag));
-          if (k > 0) finds.unshift(...finds.splice(k, 1));
-        }
-        const brk = Math.min(...[a.ib, b.ib].filter((v) => v != null), ap);
-        const mt = (v) => (v == null ? "—" : Math.round(v) + " m"), dg = (t) => `<span style="color:${TYRE_C[t.v]}">${TYRE_V[t.v]}</span>${t.m1 + t.m2 ? ` · ${Math.round(t.m1 + t.m2)} m` : ""}`;
-        const ok = (t) => `<b style="color:${TYRE_C[t.v]}">${TYRE_V[t.v]}</b>`;
-        return {
-          i, name: esc(m.real || m.name), a: m.a, b: m.b, apex: ap, g: m.g, dIn, dOut, finds,
-          start: Math.max(m.a, brk - Math.round(150 / step)),
-          rows: [
-            ["Frena a (prima dell'apice)", mt(a.bp), mt(b.bp)], ["Freno massimo", Math.round(a.peak * 100) + "%", Math.round(b.peak * 100) + "%"],
-            ["Velocità minima", kmhT(a.vmin), kmhT(b.vmin)], ["Marcia", a.gear ?? "—", b.gear ?? "—"],
-            ["Gas pieno (dopo l'apice)", mt(a.full), mt(b.full)], ["Uscita", kmhT(a.vout), kmhT(b.vout)], ["Sottosterzo", dg(ta), dg(tb)],
-          ],
-          tyre: `Gomme: sottosterzo ${ok(ta)} per te, ${ok(tb)} per ${esc(ref.nick)}.${ta.v === 0 && tb.v === 2 ? " Qui le tratti meglio tu." : ""}`,
-        };
-      });
     }
     function drawEng() {
       const box = document.getElementById("cmpEng");
@@ -1346,10 +736,20 @@
       const stA = mk(), stB = mk(), items = [];
       MS.forEach((m, i) => {
         if (m.apex == null || Math.abs(m.g) < 0.02) return;
-        const { slowA, S, F, sN, D2 } = cornerReport(m), st = slowA ? stA : stB;
+        const a = cornerInfo(A, m), b = cornerInfo(B, m), slowA = m.g > 0;
+        const [S, F, sN, fN, st] = slowA ? [a, b, esc(me.nick), esc(ref.nick), stA] : [b, a, esc(ref.nick), esc(me.nick), stB];
+        // linea all'apice (la misura è sempre la tua rispetto al riferimento)
+        const L = lateralInfo(m.apex);
+        let lat = null;
+        if ((L.kind === "inside" || L.kind === "outside") && L.d >= 1.5) {
+          const ins = (L.kind === "inside") === slowA;
+          lat = ["Linea", `All'apice ${sN} è ${L.d.toFixed(1)} m più ${ins ? "interno" : "esterno"} di ${fN}.`,
+            ins ? `Forse chiudi troppo presto: allarga un filo l'ingresso per fare la curva più rotonda.` : `Stringi di più verso l'interno: strada più corta e uscita più dritta.`];
+        }
+        const D2 = diagnose(S, F, sN, fN, lat);
         st.loss += Math.abs(m.g); st.n++;
         st.inn += Math.max(0, S.tIn - F.tIn); st.out += Math.max(0, S.tOut - F.tOut);
-        new Set(D2.map((x) => x[0])).forEach((t) => { if (t !== "In generale") st.tags[t] = (st.tags[t] || 0) + 1; });
+        D2.forEach(([t]) => { if (t !== "In generale") st.tags[t] = (st.tags[t] || 0) + 1; });
         items.push({ i, m, g: Math.abs(m.g), sN, slowA, D2 });
       });
       items.sort((x, y) => y.g - x.g);
@@ -1358,7 +758,7 @@
         const top = Object.entries(st.tags).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([t, k]) => `${t.toLowerCase()} (${k} ${k === 1 ? "curva" : "curve"})`);
         return `<p><b style="color:${c}">${esc(name)}</b> perde ${st.loss.toFixed(2)} s in ${st.n} ${st.n === 1 ? "curva" : "curve"}: ${st.inn.toFixed(2)} s in ingresso, ${st.out.toFixed(2)} s in uscita.${top.length ? ` Da lavorare: <b>${top.join(" e ")}</b>.` : ""}</p>`;
       };
-      const sum = `<div class="eng-sum">${who(stA, me.nick, "var(--accent)")}${who(stB, ref.nick, "var(--purple)")}${XD.length ? `<p class="eng-note">L'ingegnere confronta solo ${esc(me.nick)} e ${esc(ref.nick)}.</p>` : ""}</div>${tyreSummary()}`;
+      const sum = `<div class="eng-sum">${who(stA, me.nick, "var(--accent)")}${who(stB, ref.nick, "var(--purple)")}${XD.length ? `<p class="eng-note">L'ingegnere confronta solo ${esc(me.nick)} e ${esc(ref.nick)}.</p>` : ""}</div>`;
       box.innerHTML = sum + (items.length ? items.map((it) => `<div class="eng-c${sel === it.i ? " on" : ""}" data-i="${it.i}" role="button" tabindex="0">
           <div class="eng-h"><i class="ms-k">${it.i + 1}</i><span>${esc(it.m.real || it.m.name)}</span><span class="eng-w"><span style="color:${it.slowA ? "var(--accent)" : "var(--purple)"}">${it.sN}</span> perde <b>${it.g.toFixed(3)} s</b></span></div>
           <ul>${it.D2.map(([t, txt, adv]) => `<li><span class="eng-t">${t}</span><span>${txt}<em>→ ${adv}</em></span></li>`).join("")}</ul></div>`).join("")
@@ -1480,7 +880,6 @@
     }
 
     function select(i) {
-      if (eng) return eng.corner(i); // con l'ingegnere aperto scegliere una curva vuol dire farsela spiegare
       if (rt != null) exitReplay();
       sel = sel === i ? null : i;
       if (sel === null) { r0 = 0; r1 = n - 1; }
@@ -1521,54 +920,7 @@
       drawTraj();
     }));
     el.querySelectorAll("#trajView button").forEach((b) => b.addEventListener("click", () => setView3(b.dataset.v)));
-    el.querySelectorAll("#mapView button").forEach((b) => b.addEventListener("click", () => setMapView(b.dataset.v)));
-    document.getElementById("mapEx").addEventListener("click", () => {
-      if (!m3) return;
-      m3.setExag(m3.EXS[(m3.EXS.indexOf(m3.ex) + 1) % m3.EXS.length]);
-      mapNote();
-      renderMap3d();
-    });
-    // mappa 3D: trascinando si gira, la rotellina avvicina, un tocco sulla pista sposta il pallino
-    const cm3 = document.getElementById("cmpMap3d");
-    let md = null;
-    const touch = new Map(); // dita sulla mappa: con due si avvicina/allontana
-    const span = () => { const [p, q] = [...touch.values()]; return Math.hypot(p.x - q.x, p.y - q.y) || 1; };
-    cm3.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      cm3.setPointerCapture(e.pointerId);
-      touch.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touch.size === 2) { md = { pinch: span(), moved: true }; return; }
-      md = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, moved: false };
-    });
-    cm3.addEventListener("pointermove", (e) => {
-      if (touch.has(e.pointerId)) touch.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (!md || !m3) return;
-      if (md.pinch) {
-        if (touch.size < 2) return;
-        const d = span();
-        m3.zoomBy(md.pinch / d);
-        md.pinch = d;
-        renderMap3d();
-        return;
-      }
-      if (!md.moved && Math.hypot(e.clientX - md.x, e.clientY - md.y) < 4) return;
-      md.moved = true;
-      m3.orbit(e.clientX - md.lx, e.clientY - md.ly);
-      md.lx = e.clientX; md.ly = e.clientY;
-      renderMap3d();
-    });
-    cm3.addEventListener("pointerup", (e) => {
-      touch.delete(e.pointerId);
-      if (md && !md.moved && m3) { const i = m3.pick(e.clientX, e.clientY); if (i != null) hover(Math.min(n - 1, i), "drag"); }
-      if (!touch.size) md = null;
-    });
-    cm3.addEventListener("pointercancel", (e) => { touch.delete(e.pointerId); if (!touch.size) md = null; });
-    cm3.addEventListener("wheel", (e) => { if (!m3) return; e.preventDefault(); m3.zoomBy(Math.exp(e.deltaY * 0.0012)); renderMap3d(); }, { passive: false });
-    cm3.addEventListener("dblclick", () => { if (m3) { m3.reset(); renderMap3d(); } });
-    try { if (localStorage.getItem("lmu-map-view") === "3d") setMapView("3d"); } catch (e) { /* niente memoria */ }
-    document.getElementById("trajEng").addEventListener("click", () => (eng ? closeEng() : openEng()));
-    document.getElementById("trajFull").addEventListener("click", () => setFull(!trajP.classList.contains("full")));
-    const togglePlay = () => (eng ? eng.toggle() : raf ? stopReplay() : startReplay());
+    const togglePlay = () => (raf ? stopReplay() : startReplay());
     document.getElementById("trajPlay").addEventListener("click", togglePlay);
     const spdBtn = document.getElementById("trajSpd");
     spdBtn.addEventListener("click", () => {
@@ -1614,8 +966,6 @@
     const onKey = (e) => {
       if (!document.body.contains(el)) return window.removeEventListener("keydown", onKey);
       if (e.key === " " && !/^(INPUT|SELECT|TEXTAREA|BUTTON|A)$/.test(document.activeElement?.tagName || "")) { e.preventDefault(); togglePlay(); return; }
-      if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || "")) { e.preventDefault(); setFull(!trajP.classList.contains("full")); return; }
-      if (e.key === "Escape" && trajP.classList.contains("full")) { setFull(false); return; }
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || "")) return;
       e.preventDefault();
@@ -1629,7 +979,6 @@
       if (!document.body.contains(el) || !document.getElementById("cmpCharts")) return window.removeEventListener("resize", onResize);
       if (Math.abs(el.clientWidth - lastW) > 8) { lastW = el.clientWidth; drawCharts(); }
       if (view === "3d" && !raf) render3d();
-      if (mview === "3d" && !raf) renderMap3d();
     };
     window.addEventListener("resize", onResize);
   }
