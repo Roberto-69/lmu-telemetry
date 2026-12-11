@@ -758,6 +758,36 @@ select, .reset input { border-radius: 4px; }
 a { color: #ff5a62; }
 .foot-link { color: var(--faint); }
 
+/* ---------- home: logo grande e scelta del gioco ---------- */
+.brand { color: inherit; text-decoration: none; }
+body[data-section="home"] .brand, body[data-section="home"] .tabs,
+body[data-section="f1"] .tabs { display: none; }
+body[data-section="home"] .topbar { justify-content: flex-end; }
+.home { display: grid; justify-items: center; gap: 14px; padding: clamp(24px, 8vh, 90px) 0 30px; text-align: center; }
+.home-logo { width: min(88vw, 620px); height: auto; display: block; filter: drop-shadow(0 10px 40px rgba(232, 32, 42, 0.25)); }
+.home-sub { color: var(--muted); font-size: 14px; font-weight: 700; font-style: italic; letter-spacing: 0.3em; text-transform: uppercase; }
+.home-games { display: grid; grid-template-columns: repeat(2, minmax(0, 300px)); gap: 18px; margin-top: clamp(20px, 6vh, 60px); width: 100%; justify-content: center; }
+.game-btn {
+  position: relative; overflow: hidden; display: grid; gap: 4px; justify-items: start; text-align: left;
+  padding: 22px 24px 20px; border-radius: var(--radius); text-decoration: none; color: var(--text);
+  background: linear-gradient(120deg, var(--surface-2), var(--surface)); border: 1px solid var(--line-2);
+  border-left: 5px solid var(--accent); transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+.game-btn::after {
+  content: ""; position: absolute; right: -30px; top: -30px; width: 130px; height: 130px; opacity: 0.07;
+  background: conic-gradient(#fff 0 25%, transparent 0 50%, #fff 0 75%, transparent 0) 0 0 / 26px 26px; transform: rotate(12deg);
+}
+.game-btn:hover, .game-btn:focus-visible { transform: translateY(-3px); border-color: var(--accent); box-shadow: 0 12px 30px rgba(232, 32, 42, 0.2); outline: none; }
+.g-tag { font-size: clamp(40px, 7vw, 60px); line-height: 0.95; font-weight: 900; font-style: italic; letter-spacing: 0.02em; }
+.game-btn.lmu .g-tag { color: #fff; }
+.game-btn.f1 .g-tag { color: var(--accent); }
+.g-name { font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.06em; font-size: 14px; }
+.g-meta { color: var(--muted); font-size: 13px; }
+.game-btn.f1 .g-meta { color: var(--accent); font-weight: 700; }
+@media (max-width: 560px) {
+  .home-games { grid-template-columns: minmax(0, 1fr); max-width: 340px; }
+}
+
 /* ---------- PDF / stampa (lista giri) ---------- */
 .print-only { display: none; }
 @media print {
