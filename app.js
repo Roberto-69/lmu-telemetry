@@ -411,11 +411,12 @@
   }
 
   // ---------------------------------------------------------------- posizioni guadagnate/perse
-  // Il browser ricorda il giro migliore di ogni pilota/auto visto all'ultima visita. All'inizio di
-  // una visita nuova (dopo VISIT_GAP_MS senza aprire l'app) quella foto diventa il riferimento:
-  // la classifica di allora si ricalcola con gli stessi filtri e si confrontano le posizioni.
-  const VISIT_GAP_MS = 30 * 60000;
+  // Il browser ricorda, per ogni classifica (pista + tipo), i giri migliori visti l'ultima volta e
+  // quelli di prima dell'ultimo cambiamento. Le frecce confrontano con la classifica di PRIMA
+  // DELL'ULTIMO CAMBIAMENTO: restano finché quella classifica non cambia di nuovo, anche se la si
+  // guarda spesso (prima confrontavano con l'ultima visita e si vedevano una volta sola).
   const POS_KEY = "lmu-pos";
+  const boardOf = (r) => `${r.track_id}|${r.kind}`;
 
   function readPos() {
     try { return JSON.parse(localStorage.getItem(POS_KEY) || "null"); } catch { return null; }
@@ -423,32 +424,60 @@
   function writePos(v) {
     try { localStorage.setItem(POS_KEY, JSON.stringify(v)); } catch { /* non importa */ }
   }
-  const bestsOf = (rows) => Object.fromEntries(rows.map((r) => [r.key, r.best]));
+  function boardsOf(rows) {
+    const out = {};
+    for (const r of rows) (out[boardOf(r)] ||= {})[r.key] = r.best;
+    return out;
+  }
+  function sameBoard(a, b) {
+    const ka = Object.keys(a);
+    return ka.length === Object.keys(b).length && ka.every((k) => b[k] != null && Math.abs(a[k] - b[k]) < 0.0005);
+  }
+  // Dal formato di prima (una foto unica di tutte le piste) a una foto per classifica
+  function migratePos(old, resetId, rows) {
+    const s = { v: 2, reset: resetId, seen: {}, base: {} };
+    if (!old || old.reset !== resetId) return s;
+    for (const r of rows) {
+      const b = boardOf(r);
+      const seen = old.seen?.best?.[r.key];
+      const base = old.base?.best?.[r.key];
+      if (seen != null) (s.seen[b] ||= {})[r.key] = seen;
+      if (base != null) ((s.base[b] ||= { at: old.base.at, best: {} }).best)[r.key] = base;
+    }
+    return s;
+  }
 
   function updateBaseline(raw) {
     state.base = null;
     if (state.era) return;
     if (state.mode === "demo") {
-      // la demo finge che l'ultima visita sia stata prima dell'ultimo quarto dei giri
+      // la demo finge che l'ultimo cambiamento sia arrivato con l'ultimo quarto dei giri
       const dates = demoLaps.map((l) => l.driven_at).sort();
       const cut = dates[Math.floor(dates.length * 0.75)];
       const old = build(aggregate(demoLaps.filter((l) => l.driven_at < cut)));
-      state.base = { at: Date.parse(cut), best: bestsOf(old.rows) };
+      state.base = {};
+      for (const [b, best] of Object.entries(boardsOf(old.rows))) state.base[b] = { at: Date.parse(cut), best };
       return;
     }
     const resetId = raw.resets?.[0]?.id ?? 0;
     const now = Date.now();
     let s = readPos();
-    if (!s || s.reset !== resetId) s = { reset: resetId };      // dopo un reset si riparte da zero
-    if (s.seen && now - s.seen.at > VISIT_GAP_MS) s.base = s.seen; // visita nuova
-    s.seen = { at: now, best: bestsOf(state.data.rows) };
+    if (!s || s.v !== 2 || s.reset !== resetId) s = migratePos(s, resetId, state.data.rows); // dopo un reset si riparte da zero
+    for (const [b, best] of Object.entries(boardsOf(state.data.rows))) {
+      const prev = s.seen[b];
+      if (prev && !sameBoard(prev, best)) s.base[b] = { at: now, best: prev }; // la classifica è cambiata
+      s.seen[b] = best;
+    }
     writePos(s);
-    state.base = s.base || null;
+    state.base = s.base;
   }
+  const baseFor = (track) => state.base?.[`${track.id}|${state.kind}`] || null;
 
   // Posizione di ogni riga (pilota o pilota+auto, come la classifica) nella classifica di allora
   function basePositions(track) {
-    const base = state.base.best;
+    const b = baseFor(track);
+    if (!b) return null;
+    const base = b.best;
     let rows = track.rows
       .filter((r) => r.kind === state.kind && (state.cls === "all" || r.cls === state.cls) && base[r.key] != null)
       .map((r) => ({ id: state.perDriver ? r.driver_id : r.key, best: base[r.key] }));
@@ -458,20 +487,22 @@
       rows = [...by.values()];
     }
     rows.sort((a, b) => a.best - b.best);
-    return new Map(rows.map((r, i) => [r.id, i]));
+    const m = new Map(rows.map((r, i) => [r.id, i]));
+    m.at = b.at;
+    return m;
   }
 
   function moveHtml(r, pos, before) {
     if (!before) return "";
-    const when = new Date(state.base.at).toLocaleString("it-IT", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+    const when = new Date(before.at).toLocaleString("it-IT", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
     const was = before.get(state.perDriver ? r.driver_id : r.key);
-    if (was == null) return `<span class="move new" title="Nuovo in classifica rispetto alla tua visita del ${when}">NEW</span>`;
+    if (was == null) return `<span class="move new" title="Nuovo in classifica rispetto a prima del cambiamento del ${when}">NEW</span>`;
     const d = was - pos;
     if (!d) return "";
     const n = Math.abs(d);
     return d > 0
-      ? `<span class="move up" title="${n} posizion${n === 1 ? "e guadagnata" : "i guadagnate"} rispetto alla tua visita del ${when}">▲${n}</span>`
-      : `<span class="move down" title="${n} posizion${n === 1 ? "e persa" : "i perse"} rispetto alla tua visita del ${when}">▼${n}</span>`;
+      ? `<span class="move up" title="${n} posizion${n === 1 ? "e guadagnata" : "i guadagnate"} rispetto a prima del cambiamento del ${when}">▲${n}</span>`
+      : `<span class="move down" title="${n} posizion${n === 1 ? "e persa" : "i perse"} rispetto a prima del cambiamento del ${when}">▼${n}</span>`;
   }
 
   // ---------------------------------------------------------------- classifica
@@ -528,7 +559,7 @@
     // Il viola va sul settore più veloce tra quelli mostrati (giri migliori): il miglior settore
     // assoluto (bestSec) può venire da un altro giro e allora non comparirebbe mai in tabella.
     const shownBest = [0, 1, 2].map((i) => Math.min(...rows.map((r) => r.lap.s[i] ?? Infinity)));
-    const before = state.base ? basePositions(track) : null;
+    const before = baseFor(track) ? basePositions(track) : null;
     const body = rows.map((r, i) => {
       const gap = i === 0 ? null : r.best - leader.best;
       const secs = r.lap.s.map((s, si) => {
@@ -589,7 +620,7 @@
 
       <div class="grid">
         <div class="panel">
-          <div class="panel-head"><div class="ph-left"><h2>Classifica</h2>${kindSegHtml(track)}</div><span class="hint"><span class="sec purple">viola</span> = settore migliore · <span class="sec green">verde</span> = record personale${state.base ? ` · <span class="move up">▲</span><span class="move down" style="margin-left:2px">▼</span> = posizioni dalla tua visita precedente` : ""}</span></div>
+          <div class="panel-head"><div class="ph-left"><h2>Classifica</h2>${kindSegHtml(track)}</div><span class="hint"><span class="sec purple">viola</span> = settore migliore · <span class="sec green">verde</span> = record personale${baseFor(track) ? ` · <span class="move up">▲</span><span class="move down" style="margin-left:2px">▼</span> = posizioni guadagnate/perse con l'ultimo cambiamento` : ""}</span></div>
           ${rows.length ? `
           <div style="overflow-x:auto">
           <table class="board">
