@@ -760,8 +760,7 @@ a { color: #ff5a62; }
 
 /* ---------- home: logo grande e scelta del gioco ---------- */
 .brand { color: inherit; text-decoration: none; }
-body[data-section="home"] .brand, body[data-section="home"] .tabs,
-body[data-section="f1"] .tabs { display: none; }
+body[data-section="home"] .brand, body[data-section="home"] .tabs { display: none; }
 body[data-section="home"] .topbar { justify-content: flex-end; }
 .home { display: grid; justify-items: center; gap: 14px; padding: clamp(24px, 8vh, 90px) 0 30px; text-align: center; }
 .home-logo { width: min(88vw, 620px); height: auto; display: block; filter: drop-shadow(0 10px 40px rgba(232, 32, 42, 0.25)); }
@@ -788,6 +787,77 @@ body[data-section="home"] .topbar { justify-content: flex-end; }
 
 /* ---------- PDF / stampa (lista giri) ---------- */
 .print-only { display: none; }
+/* F1: squadre (colore dato dall'app) e batteria */
+.dot.TEAM, .cls-bar.TEAM, .badge.cls.TEAM { background: var(--oth); }
+.gauge.ers-in i { background: #2bd47d; }
+.gauge.ers-out i { background: #ffd100; }
+@media (max-width: 700px) { .col-ers { display: none; } }
+
+/* ---------- sfida della settimana ---------- */
+.side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ch { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+.ch-card {
+  position: relative; overflow: hidden; padding: 14px 16px; border-radius: 6px;
+  background: linear-gradient(120deg, rgba(232, 32, 42, 0.28), rgba(232, 32, 42, 0.06) 70%), var(--bg-2);
+  border-left: 4px solid var(--accent);
+}
+.ch-card::after {
+  content: ""; position: absolute; right: -30px; top: -30px; width: 140px; height: 140px; opacity: 0.08; transform: rotate(12deg);
+  background: conic-gradient(#fff 0 25%, transparent 0 50%, #fff 0 75%, transparent 0) 0 0 / 22px 22px;
+}
+.ch-k { font-size: 11px; color: var(--muted); font-style: italic; text-transform: uppercase; letter-spacing: 0.08em; }
+.ch-track { font-size: 22px; font-weight: 900; font-style: italic; text-transform: uppercase; line-height: 1.15; margin: 4px 0 6px; }
+.ch-car { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
+.ch-car span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-lead { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ch-lead li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto 62px; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.025); }
+.ch-lead li.first { background: rgba(255, 207, 74, 0.12); box-shadow: inset 3px 0 0 var(--gold); }
+.ch-lead .pos { font-weight: 900; font-style: italic; color: var(--muted); width: auto; }
+.ch-lead li.first .pos { color: var(--gold); }
+.ch-lead .nick { font-weight: 900; font-style: italic; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-lead .time { font-family: var(--mono); font-size: 14px; }
+.ch-lead .gap { font-family: var(--mono); font-size: 12px; color: var(--muted); text-align: right; }
+.ch-empty { color: var(--muted); font-size: 14px; padding: 4px 2px; }
+.ch-actions:empty { display: none; }
+.ch-prev { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 10px; }
+.ch-prev svg { width: 18px; height: 18px; flex: none; color: var(--gold); }
+.ch-prev b { color: var(--text); }
+
+.ch-banner {
+  position: relative; overflow: hidden; display: flex; align-items: center; gap: 22px;
+  margin: 4px 0 18px; padding: 22px 56px 22px 26px; border-radius: var(--radius);
+  background: linear-gradient(100deg, #8f0f16 0%, var(--accent) 45%, #ff6a2b 100%);
+  box-shadow: 0 14px 40px rgba(232, 32, 42, 0.3);
+  animation: chIn 0.6s ease-out both;
+}
+.ch-banner::before {
+  content: ""; position: absolute; inset: 0 0 0 auto; width: 46%; opacity: 0.16;
+  background: conic-gradient(#fff 0 25%, transparent 0 50%, #fff 0 75%, transparent 0) 0 0 / 28px 28px;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 60%); mask-image: linear-gradient(90deg, transparent, #000 60%);
+}
+.ch-banner::after {
+  content: ""; position: absolute; top: 0; bottom: 0; width: 40%; left: -40%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.25), transparent);
+  animation: chShine 4s ease-in-out 0.8s infinite;
+}
+.ch-b-trophy { position: relative; z-index: 1; flex: none; width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, 0.25); color: var(--gold); box-shadow: 0 0 0 3px rgba(255, 207, 74, 0.5); }
+.ch-b-trophy svg { width: 44px; height: 44px; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4)); }
+.ch-b-text { position: relative; z-index: 1; min-width: 0; color: #fff; }
+.ch-b-k { font-size: 12px; font-style: italic; text-transform: uppercase; letter-spacing: 0.12em; opacity: 0.85; }
+.ch-b-w { font-size: 34px; font-weight: 900; font-style: italic; text-transform: uppercase; line-height: 1.1; margin: 2px 0 4px; }
+.ch-b-w b { color: var(--gold); text-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
+.ch-b-d { font-size: 15px; font-weight: 600; opacity: 0.95; }
+.ch-b-x { position: absolute; z-index: 2; top: 10px; right: 12px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.25); color: #fff; font-size: 20px; line-height: 1; cursor: pointer; }
+.ch-b-x:hover { background: rgba(0, 0, 0, 0.45); }
+@keyframes chIn { from { opacity: 0; transform: translateY(-10px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes chShine { 0%, 60% { left: -40%; } 100% { left: 110%; } }
+@media (max-width: 600px) {
+  .ch-banner { gap: 14px; padding: 16px 44px 16px 16px; }
+  .ch-b-trophy { width: 52px; height: 52px; } .ch-b-trophy svg { width: 30px; height: 30px; }
+  .ch-b-w { font-size: 24px; }
+}
+@media (prefers-reduced-motion: reduce) { .ch-banner, .ch-banner::after { animation: none; } }
+
 @media print {
   @page { size: A4; margin: 12mm; }
   :root {
@@ -812,7 +882,7 @@ body[data-section="home"] .topbar { justify-content: flex-end; }
   .board td, .board th { padding: 3px 8px; }
   .board tr { break-inside: avoid; }
   .board tbody tr.open, .board tbody tr.sel { background: none; }
-  .col-sec, .col-tyre, .col-fuel, .col-wear, .col-ideal, .col-laps, .col-when { display: table-cell !important; }
+  .col-sec, .col-tyre, .col-fuel, .col-ers, .col-wear, .col-ideal, .col-laps, .col-when { display: table-cell !important; }
   .time { font-size: 11px; }
   .sec, .gap { font-size: 10px; }
   .sec { color: #222; }
@@ -843,4 +913,30 @@ body[data-section="home"] .topbar { justify-content: flex-end; }
 .track-card .on-track::before { content: "● "; }
 @media (prefers-reduced-motion: reduce) {
   .board tr.flash td, .live-dot { animation: none; }
+}
+
+/* ---------- telefono (11/12/2026): lo stile FIRL rimetteva i numeri grandi e il riquadro della pista
+   e la classifica uscivano dallo schermo ---------- */
+@media (max-width: 520px) {
+  .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 12px; }
+  .stat { min-width: 0; }
+  .stat .k { letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stat .v { font-size: clamp(17px, 5.6vw, 22px); white-space: nowrap; }
+  .board td, .board th { padding: 8px 5px; }
+  .board td.pos.p1, .board td.pos.p2, .board td.pos.p3 { padding-left: 9px; }
+  .board td.pos.p1 { background: linear-gradient(90deg, var(--gold) 0 28px, transparent 28px); }
+  .board td.pos.p2 { background: linear-gradient(90deg, var(--silver) 0 28px, transparent 28px); }
+  .board td.pos.p3 { background: linear-gradient(90deg, var(--bronze) 0 28px, transparent 28px); }
+  .pos { width: 34px; }
+  .board .time { font-size: 14px; }
+  .board .gap { font-size: 11px; }
+  .driver { gap: 7px; min-width: 0; }
+  .driver .nick { font-size: 13px; line-height: 1.15; white-space: normal; overflow-wrap: break-word; max-width: 124px; }
+  .driver .car { max-width: 128px; font-size: 11px; }
+  .driver .move, .driver .live-dot { flex: none; }
+  .setup-dl { margin-right: 2px; }
+}
+@media (max-width: 380px) {
+  .driver .nick, .driver .car { max-width: 100px; }
+  .board .time { font-size: 13px; }
 }

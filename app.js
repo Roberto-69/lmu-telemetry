@@ -16,6 +16,8 @@
   const $refresh = document.getElementById("refresh");
   const $dbUsage = document.getElementById("dbUsage");
   const $trkVer = document.getElementById("trkVer");
+  const $footGame = document.getElementById("footGame");
+  const $footReset = document.getElementById("footReset");
 
   // Categorie mostrate nel selettore (id usato anche come classe CSS per il colore)
   const CLASSES = ["HY", "P2", "P2E", "P3", "GT3", "GT3E"];
@@ -31,7 +33,36 @@
     if (s.includes("GTE")) return "GTE";
     return "OTHER";
   }
-  const clsLabel = (id) => CLASS_LABEL[id] || id;
+  // ---------------------------------------------------------------- giochi (010_f1.sql)
+  // Le viste mandano "game" ('lmu' o 'f1_25'); prima del 010 non c'è e tutto è LMU.
+  // La sezione #lmu mostra solo LMU, la sezione #f1 solo F1: piste, piloti, giri e reset separati.
+  const GAME_NAME = { lmu: "Le Mans Ultimate", f1_25: "F1 25" };
+  const gameOf = (x) => (x && x.game) || "lmu";
+  const isF1 = () => state.game === "f1_25";
+  // link a una pagina della sezione in cui si è (#giri/... per LMU, #f1/giri/... per la F1)
+  const H = (p) => (isF1() ? "#f1/" : "#") + p;
+  const homeHref = () => (isF1() ? "#f1" : "#lmu");
+  // Nella F1 la "classe" è la squadra (car_class = "McLaren '26"): id "F1:<squadra>", colore della squadra
+  const TEAM_COLORS = [
+    ["mercedes", "#27f4d2"], ["ferrari", "#e8002d"], ["red bull", "#3671c6"], ["williams", "#64c4ff"],
+    ["aston martin", "#229971"], ["alpine", "#0093cc"], ["rb", "#6692ff"], ["racing bulls", "#6692ff"],
+    ["haas", "#b6babd"], ["mclaren", "#ff8000"], ["sauber", "#52e252"], ["audi", "#c8102e"], ["cadillac", "#c9b27c"],
+  ];
+  function teamColor(name) {
+    const s = String(name || "").toLowerCase().replace(/\s*'\d+$/, "");
+    const hit = TEAM_COLORS.find(([k]) => s === k || s.startsWith(k + " "));
+    return hit ? hit[1] : "#8a8f98";
+  }
+  const clsOf = (x) => (gameOf(x) === "f1_25" ? "F1:" + (x.car_class || "") : clsId(x.car_class));
+  const isTeam = (id) => String(id).startsWith("F1:");
+  // colore di pallino, barra e badge: le classi LMU lo prendono dal CSS, le squadre da qui
+  function clsStyle(id) {
+    if (!isTeam(id)) return "";
+    const c = teamColor(id.slice(3));
+    const light = parseInt(c.slice(1, 3), 16) * 0.3 + parseInt(c.slice(3, 5), 16) * 0.59 + parseInt(c.slice(5, 7), 16) * 0.11 > 150;
+    return ` style="background:${c};${light ? "color:#111" : ""}"`;
+  }
+  const clsLabel = (id) => (isTeam(id) ? id.slice(3) || "Squadra" : CLASS_LABEL[id] || id);
   // Giro "da qualifica": appena usciti dai box (gomme fresche) e con carburante o energia per pochi giri.
   // I giri per cui bastano si calcolano da quanto si è consumato in quel giro; vale il più basso tra
   // carburante ed energia virtuale. Sui giri delle qualifiche vere restano 1-6 giri, nei giri di passo 7 o più.
@@ -53,9 +84,11 @@
   // in gara = passo, in prova decide qualiInfo. Se il database lo manda già si usa quello.
   // "lico" (lift and coast) lo decide solo il database (007_lico_telemetria_giornata.sql).
   const KINDS = { pace: "Passo", quali: "Qualifica", lico: "Lico" };
+  // nella F1 niente lico
+  const kindsHere = () => (isF1() ? { pace: KINDS.pace, quali: KINDS.quali } : KINDS);
   function kindOf(l) {
     if (KINDS[l.kind]) return l.kind;
-    if (l.session_type === "qualify") return "quali";
+    if (l.session_type === "qualify" || l.session_type === "timetrial") return "quali";
     if (l.session_type === "race") return "pace";
     return qualiInfo(l) ? "quali" : "pace";
   }
@@ -72,6 +105,20 @@
       return pb.map((p) => { const x = by.get(p.lap_id); return x ? { ...p, stint_lap: x.stint_lap, fuel_end: x.fuel_end, ve_end: x.ve_end } : p; });
     } catch {
       return pb; // senza questi dati niente badge, il resto funziona
+    }
+  }
+  // Giri migliori della F1: batteria, sorpasso, aerodinamica, età gomme e meteo (colonne del 010, non in v_pb)
+  const F1_COLS = "id,fuel_capacity,ers_start,ers_end,ers_harvested,ers_deployed,ers_harvest_limit,overtake_s,aero_straight_s,tyre_age,weather";
+  async function withF1(pb) {
+    const ids = [...new Set(pb.filter((p) => gameOf(p) === "f1_25").map((p) => p.lap_id).filter((x) => x != null))];
+    if (!ids.length) return pb;
+    try {
+      const rows = [];
+      for (let i = 0; i < ids.length; i += 150) rows.push(...(await api(`v_laps?select=${F1_COLS}&id=in.(${ids.slice(i, i + 150).join(",")})`)));
+      const by = new Map(rows.map((x) => [x.id, x]));
+      return pb.map((p) => { const x = by.get(p.lap_id); return x ? { ...x, ...p } : p; });
+    } catch {
+      return pb;
     }
   }
   async function withSetups(pb) {
@@ -92,8 +139,11 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   const SETUP_ICON = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2v8m0 0L4.8 6.8M8 10l3.2-3.2M3 12.5h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const clsBadge = (id) => `<span class="badge cls ${id}">${esc(clsLabel(id))}</span>`;
-  const SESSION_IT = { practice: "Prove", qualify: "Qualifica", race: "Gara", warmup: "Warm-up", testday: "Test" };
+  const clsBadge = (id) => `<span class="badge cls ${isTeam(id) ? "TEAM" : esc(id)}"${clsStyle(id)}>${esc(clsLabel(id))}</span>`;
+  const SESSION_IT = { practice: "Prove", qualify: "Qualifica", race: "Gara", warmup: "Warm-up", testday: "Test", timetrial: "Time Trial" };
+  const WEATHER_IT = ["Sereno", "Poche nuvole", "Coperto", "Pioggia leggera", "Pioggia forte", "Temporale"];
+  const fuelUnit = (l) => (gameOf(l) === "f1_25" ? "kg" : "L");
+  const mj = (x) => (x == null ? "—" : num(x).toFixed(2) + " MJ");
   const GRIP_IT = ["Verde", "Bassa", "Media", "Alta", "Satura"];
 
   const params = new URLSearchParams(location.search);
@@ -101,6 +151,8 @@
 
   const state = {
     mode: params.has("demo") ? "demo" : "live",
+    game: "lmu",         // gioco della sezione aperta (o dell'ultima aperta, sulla home)
+    byGame: saved.byGame || {},  // pista e classe scelte nell'altro gioco
     tab: saved.tab || "board",
     trackId: saved.trackId ?? null,
     cls: CLASS_LABEL[saved.cls] ? saved.cls : "all",
@@ -114,6 +166,7 @@
     history: new Map(),
     laps: new Map(),     // tutti i giri per chiave pilota|pista|auto
     traces: new Map(),   // telemetria decodificata per chiave
+    challenge: {},       // gioco -> sfida della settimana (null se il database non ce l'ha)
     lapRows: new Map(),  // giri singoli aperti in telemetria (#confronto/giro:<id>)
     view: null,          // { type: "giri" | "confronto" | "reset", key, ref }
     era: null,           // id del reset da cui vedere l'archivio (null = classifica attuale)
@@ -121,10 +174,30 @@
     openLap: null,
   };
 
+  // trackId e cls in cima restano quelli di LMU (come prima); quelli della F1 stanno in byGame
   function persist() {
     try {
-      localStorage.setItem("lmu-ui", JSON.stringify({ tab: state.tab, trackId: state.trackId, cls: state.cls, kind: state.kind, perDriver: state.perDriver }));
+      state.byGame[state.game] = { trackId: state.trackId, cls: state.cls };
+      const lmu = state.byGame.lmu || {};
+      localStorage.setItem("lmu-ui", JSON.stringify({ tab: state.tab, trackId: lmu.trackId ?? null, cls: lmu.cls || "all", kind: state.kind, perDriver: state.perDriver, byGame: { f1_25: state.byGame.f1_25 } }));
     } catch { /* non importa */ }
+  }
+  // Cambio di sezione: pista e classe scelte restano per ciascun gioco
+  function useGame(g) {
+    if (state.game === g) return;
+    state.byGame[state.game] = { trackId: state.trackId, cls: state.cls };
+    const s = state.byGame[g] || {};
+    state.game = g;
+    state.trackId = s.trackId ?? null;
+    state.cls = s.cls || "all";
+    state.selKey = null;
+    state.moves.clear();
+    if (state.era) {
+      // si stava guardando un archivio dell'altro gioco: si ricarica la classifica attuale
+      state.era = null;
+      state.needLoad = true;
+      clearCaches();
+    }
   }
 
   // ---------------------------------------------------------------- utilità
@@ -212,7 +285,7 @@
           state.era ? api(`v_pb_archive?select=*&archived_by=eq.${state.era}`) : api("v_pb?select=*&is_current=is.true"),
           api("resets?select=*&order=id.desc"),
         ]);
-        const [pbQ, pbS] = await Promise.all([withQuali(pb), withSetups(pb)]);
+        const [pbQ, pbS] = await Promise.all([withQuali(pb).then(withF1), withSetups(pb)]);
         const sm = new Map(pbS.filter((p) => p.setup).map((p) => [p.lap_id, p.setup]));
         return { pb: pbQ.map((p) => (sm.has(p.lap_id) ? { ...p, setup: sm.get(p.lap_id) } : p)), recent: await recentP, resets, legacy: false };
       } catch (e) {
@@ -257,6 +330,9 @@
     purge(body) {
       return rpc("purge_laps", body);
     },
+    challenge(game) {
+      return rpc("weekly_challenge", { p_game: game });
+    },
   };
 
   let demoLaps = null;
@@ -264,7 +340,7 @@
     async overview() {
       demoLaps = demoLaps || window.LMU_DEMO.generate();
       const out = aggregate(demoLaps);
-      out.pb.forEach((p) => { const s = window.LMU_DEMO.setupInfo(p); if (s) p.setup = s; });
+      out.pb.forEach((p) => { const s = gameOf(p) === "lmu" && window.LMU_DEMO.setupInfo(p); if (s) p.setup = s; });
       return out;
     },
     async history(r) {
@@ -296,10 +372,31 @@
     async purge() {
       return { ok: false, error: "demo" };
     },
+    // sfida finta: pista e auto scelte dalla settimana dell'anno, tempi inventati dai giri migliori della demo
+    async challenge(game) {
+      const rows = aggregate(demoLaps.filter((l) => gameOf(l) === game)).pb;
+      if (!rows.length) return { ok: true };
+      const mon = new Date(); mon.setHours(0, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+      const wk = Math.floor(mon.getTime() / 604800000);
+      const a = rows[wk % rows.length], b = rows[(wk * 7 + 3) % rows.length];
+      const lead = [...new Map(rows.filter((x) => x.track_id === a.track_id).map((x) => [x.driver_id, x])).values()]
+        .map((x, i) => ({ nick: x.nick, driver_id: x.driver_id, lap_time: Math.round(num(x.best_lap) * (1.004 + ((i * 37) % 11) / 1000) * 1000) / 1000 }))
+        .sort((x, y) => x.lap_time - y.lap_time).slice(0, 6);
+      const day = 86400000;
+      return {
+        ok: true,
+        current: { id: wk, week_start: mon.toLocaleDateString("sv-SE"), ends_at: new Date(mon.getTime() + 7 * day).toISOString(), track_id: a.track_id, track: a.track_display, length_m: a.length_m, car_id: a.car_id, car: a.car, car_class: a.car_class, game, leaders: lead.slice(1) },
+        previous: { id: wk - 1, week_start: new Date(mon.getTime() - 7 * day).toLocaleDateString("sv-SE"), track: b.track_display, car: b.car, car_class: b.car_class, game, winner_nick: b.nick, winner_time: num(b.best_lap) },
+        demo: true,
+      };
+    },
   };
   const source = () => (state.mode === "demo" ? Demo : Live);
 
-  function build({ pb, recent, resets, legacy }) {
+  function build(raw) {
+    const game = state.game;
+    const mine = (x) => gameOf(x) === game;
+    const pb = raw.pb.filter(mine), recent = raw.recent.filter(mine), resets = (raw.resets || []).filter(mine), legacy = raw.legacy;
     const rows = pb.map((p) => {
       const key = rowKey(p);
       const kind = kindOf(p);
@@ -308,7 +405,7 @@
         key,
         driver_id: p.driver_id, nick: p.nick,
         track_id: p.track_id, track: p.track_display,
-        car_id: p.car_id, car: p.car, cls: clsId(p.car_class), rawCls: p.car_class,
+        car_id: p.car_id, car: p.car, cls: clsOf(p), rawCls: p.car_class, game,
         best: num(p.best_lap),
         pbS: [num(p.best_s1), num(p.best_s2), num(p.best_s3)],
         theo: num(p.theoretical),
@@ -317,7 +414,9 @@
         quali: kind === "quali" ? qualiInfo(p) || { session: true } : null,
         lap: {
           s: [num(lap.s1), num(lap.s2), num(lap.s3)],
-          fuel: num(lap.fuel_start), ve: num(lap.ve_start), tyre: lap.tyre_front,
+          fuel: num(lap.fuel_start), fuelCap: num(lap.fuel_capacity), ve: num(lap.ve_start), tyre: lap.tyre_front,
+          ers: [num(lap.ers_start), num(lap.ers_harvested), num(lap.ers_deployed)], overtake: num(lap.overtake_s),
+          aero: num(lap.aero_straight_s), tyreAge: lap.tyre_age, weather: lap.weather,
           trackTemp: num(lap.track_temp), airTemp: num(lap.air_temp), grip: lap.grip_level,
           session: lap.session_type, online: lap.online, version: lap.game_version,
           when: lap.driven_at, length: num(lap.length_m),
@@ -335,7 +434,7 @@
     }
     const trackList = [...tracks.values()].sort((a, b) => (a.last < b.last ? 1 : -1));
     const maxLen = Math.max(...trackList.map((t) => t.length || 0), 1);
-    return { rows, tracks: trackList, maxLen, recent, resets: resets || [], legacy: !!legacy, byKey: new Map(rows.map((r) => [r.key, r])) };
+    return { game, rows, tracks: trackList, maxLen, recent, resets, legacy: !!legacy, byKey: new Map(rows.map((r) => [r.key, r])) };
   }
 
   // ---------------------------------------------------------------- live
@@ -364,7 +463,7 @@
       const combos = [...new Map(fresh.filter((l) => l.valid).map((l) => [comboKey(l), l])).values()];
       if (combos.length) {
         const or = combos.map((l) => `and(driver_id.eq.${l.driver_id},track_id.eq.${l.track_id},car_id.eq.${l.car_id})`).join(",");
-        const pbs = await withQuali(await api(`v_pb?select=*&is_current=is.true&or=(${or})`));
+        const pbs = await withF1(await withQuali(await api(`v_pb?select=*&is_current=is.true&or=(${or})`)));
         const byKey = new Map(raw.pb.map((p) => [rowKey(p), p]));
         for (const p of pbs) byKey.set(rowKey(p), p);
         raw.pb = [...byKey.values()];
@@ -418,11 +517,12 @@
   const POS_KEY = "lmu-pos";
   const boardOf = (r) => `${r.track_id}|${r.kind}`;
 
+  const posKey = () => POS_KEY + (isF1() ? "-f1" : "");
   function readPos() {
-    try { return JSON.parse(localStorage.getItem(POS_KEY) || "null"); } catch { return null; }
+    try { return JSON.parse(localStorage.getItem(posKey()) || "null"); } catch { return null; }
   }
   function writePos(v) {
-    try { localStorage.setItem(POS_KEY, JSON.stringify(v)); } catch { /* non importa */ }
+    try { localStorage.setItem(posKey(), JSON.stringify(v)); } catch { /* non importa */ }
   }
   function boardsOf(rows) {
     const out = {};
@@ -452,9 +552,10 @@
     if (state.era) return;
     if (state.mode === "demo") {
       // la demo finge che l'ultimo cambiamento sia arrivato con l'ultimo quarto dei giri
-      const dates = demoLaps.map((l) => l.driven_at).sort();
+      const mineLaps = demoLaps.filter((l) => gameOf(l) === state.game);
+      const dates = mineLaps.map((l) => l.driven_at).sort();
       const cut = dates[Math.floor(dates.length * 0.75)];
-      const old = build(aggregate(demoLaps.filter((l) => l.driven_at < cut)));
+      const old = build(aggregate(mineLaps.filter((l) => l.driven_at < cut)));
       state.base = {};
       for (const [b, best] of Object.entries(boardsOf(old.rows))) state.base[b] = { at: Date.parse(cut), best };
       return;
@@ -523,6 +624,7 @@
     const d = state.data;
     if (!d.tracks.length) return renderEmpty();
 
+    if (state.cls !== "all" && isTeam(state.cls) !== isF1()) state.cls = "all"; // classe dell'altro gioco
     let track = d.tracks.find((t) => t.id === state.trackId) || d.tracks[0];
     state.trackId = track.id;
     const rows = boardRows(track);
@@ -534,7 +636,9 @@
     const totalLaps = rows.reduce((a, r) => a + (r.laps || 0), 0);
     const classesHere = new Set(track.rows.map((r) => r.cls));
     // Le 6 categorie fisse, più eventuali altre (es. LMGTE) solo se presenti nei dati
+    // Nella F1: le squadre che hanno girato, in ordine di nome
     const extra = [...new Set(d.rows.map((r) => r.cls))].filter((c) => !CLASSES.includes(c));
+    const clsList = isF1() ? extra.sort((a, b) => a.localeCompare(b, "it")) : [...CLASSES, ...extra];
     const live = onTrackNow();
     const liveHere = [...live.values()].filter((l) => l.track_id === track.id);
 
@@ -552,8 +656,8 @@
         </button>`;
     }).join("");
 
-    const clsButtons = [["all", "Tutte"], ...[...CLASSES, ...extra].map((c) => [c, clsLabel(c)])]
-      .map(([v, label]) => `<button data-cls="${v}" class="${state.cls === v ? "active" : ""}" ${v !== "all" && !classesHere.has(v) ? "disabled title='Nessun tempo su questa pista'" : ""}>${v !== "all" ? `<span class="dot ${v}"></span>` : ""}${esc(label)}</button>`)
+    const clsButtons = [["all", "Tutte"], ...clsList.map((c) => [c, clsLabel(c)])]
+      .map(([v, label]) => `<button data-cls="${esc(v)}" class="${state.cls === v ? "active" : ""}" ${v !== "all" && !classesHere.has(v) ? "disabled title='Nessun tempo su questa pista'" : ""}>${v !== "all" ? `<span class="dot ${isTeam(v) ? "TEAM" : v}"${clsStyle(v)}></span>` : ""}${esc(label)}</button>`)
       .join("");
 
     // Il viola va sul settore più veloce tra quelli mostrati (giri migliori): il miglior settore
@@ -575,7 +679,7 @@
       return `
         <tr data-key="${esc(r.key)}" class="${r.key === state.selKey ? "sel" : ""} ${flash}">
           <td class="pos ${i < 3 ? "p" + (i + 1) : ""}">${i + 1}</td>
-          <td><div class="driver"><span class="cls-bar ${esc(r.cls)}"></span><div style="min-width:0">
+          <td><div class="driver"><span class="cls-bar ${isTeam(r.cls) ? "TEAM" : esc(r.cls)}"${clsStyle(r.cls)}></span><div style="min-width:0">
             <div class="nick">${esc(r.nick)}${moveHtml(r, i, before)}${dot}</div><div class="car">${esc(r.car)}</div></div></div></td>
           <td class="r"><span class="time-c">${r.setup ? `<button class="setup-dl" data-setup="${esc(r.key)}" title="Scarica l'ultimo setup salvato da ${esc(r.nick)} per questa pista e auto: ${esc(r.setup.file_name)}${r.setup.saved_at ? ` · salvato il ${new Date(r.setup.saved_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}` : ""}" aria-label="Scarica il setup">${SETUP_ICON}</button>` : ""}<span class="time">${fmtLap(r.best)}</span></span></td>
           <td class="r"><span class="gap">${i === 0 ? "" : fmtGap(gap)}</span></td>
@@ -589,6 +693,7 @@
     // la pagina si ridisegna da sola quando arriva un giro: non perdere lo scorrimento delle piste
     const prevScroll = $app.querySelector(".tracks")?.scrollLeft || 0;
     $app.innerHTML = `
+      <div id="chBanner"></div>
       <div class="tracks-head">
         <div class="section-label">Piste</div>
         <select id="trackPick" aria-label="Scegli la pista">${[...d.tracks].sort((a, b) => a.name.localeCompare(b.name, "it"))
@@ -608,7 +713,7 @@
 
       <section class="hero">
         <div>
-          <div class="section-label" style="margin:0 0 4px">${state.era ? `<span class="badge arch">ARCHIVIO</span> ` : ""}${state.cls === "all" ? "Tutte le classi" : esc(clsLabel(state.cls))}</div>
+          <div class="section-label" style="margin:0 0 4px">${state.era ? `<span class="badge arch">ARCHIVIO</span> ` : ""}${state.cls === "all" ? (isF1() ? "Tutte le squadre" : "Tutte le classi") : esc(clsLabel(state.cls))}</div>
           <h1>${esc(track.name)}</h1>
           <div class="h-sub">${km(track.length)} · ${rows.length} in classifica · ${totalLaps} giri validi</div>
           ${liveHere.length ? `<div class="h-live"><span class="live-dot"></span>In pista ora: ${liveHere.map((l) => esc(l.nick)).join(", ")}</div>` : ""}
@@ -630,15 +735,23 @@
               <th class="r col-ideal">Ideale</th><th class="r col-laps">Giri</th><th class="r col-when">Quando</th>
             </tr></thead>
             <tbody>${body}</tbody>
-          </table></div>` : `<div class="empty" style="padding:40px">Nessun giro ${{ quali: "da qualifica", lico: "in lift and coast" }[state.kind] || "di passo"}${state.cls === "all" ? "" : " in questa classe"} su questa pista.</div>`}
+          </table></div>` : `<div class="empty" style="padding:40px">Nessun giro ${{ quali: "da qualifica", lico: "in lift and coast" }[state.kind] || "di passo"}${state.cls === "all" ? "" : isF1() ? " con questa squadra" : " in questa classe"} su questa pista.</div>`}
         </div>
-        <div class="panel" id="detail">${renderDetailHtml(rows, leader)}</div>
+        <div class="side">
+          <div class="panel" id="detail">${renderDetailHtml(rows, leader)}</div>
+          <div class="panel" id="challenge" hidden></div>
+        </div>
       </div>`;
 
     const $tracks = $app.querySelector(".tracks");
     if ($tracks) $tracks.scrollLeft = prevScroll;
     bindBoard(rows, leader);
     loadHistory();
+    if (state.challenge[state.game] === undefined && !state.challengeLoading?.[state.game]) {
+      (state.challengeLoading ||= {})[state.game] = true;
+      loadChallenge(state.game).finally(() => { state.challengeLoading[state.game] = false; });
+    }
+    fillChallenge();
   }
 
   // Scelta tra classifica passo e qualifica, con quanti sono in ciascuna (con i filtri attuali)
@@ -647,12 +760,15 @@
       const rows = track.rows.filter((r) => r.kind === k && (state.cls === "all" || r.cls === state.cls));
       return state.perDriver ? new Set(rows.map((r) => r.driver_id)).size : rows.length;
     };
-    const tip = {
+    const tip = isF1() ? {
+      pace: "Giri di prova e di gara con la benzina normale",
+      quali: "Giri in qualifica e in Time Trial, e giri di prova appena usciti dai box con benzina per 6 giri o meno",
+    } : {
       pace: "Giri di prova e di gara con il carburante normale",
       quali: "Giri in qualifica, e giri di prova appena usciti dai box con carburante per 6 giri o meno",
       lico: "Lift and coast: giri con consumo sotto il normale e più piede alzato del solito (tracker aggiornato)",
     };
-    return `<div class="seg kind" id="kind">${Object.entries(KINDS).map(([k, label]) =>
+    return `<div class="seg kind" id="kind">${Object.entries(kindsHere()).map(([k, label]) =>
       `<button data-kind="${k}" class="${state.kind === k ? "active" : ""}" title="${tip[k]}">${label} <span class="n">${count(k)}</span></button>`).join("")}</div>`;
   }
 
@@ -675,10 +791,13 @@
         </div>`;
     }).join("");
 
-    const fuelMax = 100;
     const lap = r.lap;
+    const f1 = r.game === "f1_25";
+    const fuelMax = f1 ? lap.fuelCap || 110 : 100;
     const chips = [
       lap.tyre && `<span class="chip">Gomme <b>${esc(lap.tyre)}</b></span>`,
+      lap.tyreAge != null && `<span class="chip">Gomme di <b>${lap.tyreAge} ${lap.tyreAge === 1 ? "giro" : "giri"}</b></span>`,
+      lap.weather != null && `<span class="chip">Meteo <b>${WEATHER_IT[lap.weather] ?? lap.weather}</b></span>`,
       lap.trackTemp != null && `<span class="chip">Pista <b>${Math.round(lap.trackTemp)}°C</b></span>`,
       lap.airTemp != null && `<span class="chip">Aria <b>${Math.round(lap.airTemp)}°C</b></span>`,
       lap.grip != null && `<span class="chip">Grip <b>${GRIP_IT[lap.grip] ?? lap.grip}</b></span>`,
@@ -707,8 +826,9 @@
 
         <div class="fuel">
           <div class="sub-label"><span>Al momento del giro migliore</span></div>
-          <div class="gauge-row"><span>Benzina</span><div class="gauge"><i style="width:${lap.fuel == null ? 0 : Math.min(100, (lap.fuel / fuelMax) * 100)}%"></i></div><b>${lap.fuel == null ? "—" : lap.fuel.toFixed(1) + " L"}</b></div>
+          <div class="gauge-row"><span>Benzina</span><div class="gauge"><i style="width:${lap.fuel == null ? 0 : Math.min(100, (lap.fuel / fuelMax) * 100)}%"></i></div><b>${lap.fuel == null ? "—" : lap.fuel.toFixed(1) + (f1 ? " kg" : " L")}</b></div>
           ${lap.ve ? `<div class="gauge-row"><span>Energia</span><div class="gauge ve"><i style="width:${Math.min(100, lap.ve * 100)}%"></i></div><b>${pct(lap.ve)}</b></div>` : ""}
+          ${f1 ? f1EnergyHtml(lap) : ""}
           <div class="chips" style="margin-top:6px">${chips}</div>
         </div>
 
@@ -716,6 +836,21 @@
           <div class="sub-label"><span>Progressi</span><span id="histInfo"></span></div>
           <div id="chart"><div class="loading" style="padding:30px"><div class="spinner"></div></div></div>
         </div>
+      </div>`;
+  }
+
+  // Batteria del giro migliore F1: carica a inizio giro, recuperata e usata nel giro, sorpasso, aerodinamica
+  function f1EnergyHtml(lap) {
+    const [start, harv, dep] = lap.ers;
+    if (start == null && harv == null && dep == null && lap.overtake == null) return "";
+    const max = Math.max(harv || 0, dep || 0, 0.1);
+    const bar = (label, v, cls, tip) => `<div class="gauge-row" title="${tip}"><span>${label}</span><div class="gauge ${cls}"><i style="width:${v == null ? 0 : Math.min(100, (v / max) * 100)}%"></i></div><b>${mj(v)}</b></div>`;
+    return `<div class="sub-label" style="margin-top:8px"><span>Batteria nel giro</span><span>${start == null ? "" : "a inizio giro " + mj(start)}</span></div>
+      ${bar("Recuperata", harv, "ers-in", "Energia recuperata in frenata e dal motore nel giro")}
+      ${bar("Usata", dep, "ers-out", "Energia della batteria usata per spingere nel giro")}
+      <div class="chips" style="margin-top:6px">
+        ${lap.overtake != null ? `<span class="chip" title="Secondi con il sorpasso (Overtake Mode) attivo">Sorpasso <b>${lap.overtake.toFixed(1)} s</b></span>` : ""}
+        ${lap.aero != null ? `<span class="chip" title="Secondi con l'aerodinamica attiva in modalità rettilineo">Aero rettilineo <b>${lap.aero.toFixed(1)} s</b></span>` : ""}
       </div>`;
   }
 
@@ -849,6 +984,91 @@
     );
   }
 
+  // ---------------------------------------------------------------- sfida della settimana (011_sfide.sql)
+  // Ogni lunedì il database estrae per ciascun gioco una pista e un'auto a caso: vince il giro valido più
+  // veloce della settimana. Il banner del vincitore della settimana prima resta da lunedì a mercoledì.
+  const CH_BANNER_DAYS = 3;
+  const TROPHY = `<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M18 8h28v6h10v6c0 8-6 14-13 15-2 5-6 8-9 9v6h8l2 6H20l2-6h8v-6c-3-1-7-4-9-9-7-1-13-7-13-15v-6h10zm0 12h-4c0 4 2 8 5 9-1-3-1-6-1-9zm28 0c0 3 0 6-1 9 3-1 5-5 5-9z" fill="currentColor"/></svg>`;
+  async function loadChallenge(game) {
+    try {
+      const res = await source().challenge(game);
+      state.challenge[game] = res && res.ok ? res : null;
+    } catch {
+      state.challenge[game] = null; // database senza 011_sfide.sql
+    }
+    if (state.game === game && state.section !== "home" && !state.view && state.tab === "board") fillChallenge();
+  }
+  const fmtDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("it-IT", { day: "numeric", month: "short" });
+  function endsIn(iso) {
+    const ms = new Date(iso).getTime() - Date.now();
+    if (ms <= 0) return "finita";
+    const d = Math.floor(ms / 86400000), h = Math.floor((ms % 86400000) / 3600000), m = Math.floor((ms % 3600000) / 60000);
+    return "finisce tra " + (d ? `${d} g ${h} h` : h ? `${h} h ${m} min` : `${m} min`);
+  }
+  const chClass = (c) => clsOf({ game: c.game, car_class: c.car_class });
+  function challengeHtml(ch) {
+    const c = ch?.current;
+    if (!c) return `<div class="panel-head"><h2>Sfida della settimana</h2></div><div class="ch-empty">La prima sfida si estrae quando il gruppo avrà girato su qualche pista.</div>`;
+    const lead = c.leaders || [];
+    const best = lead[0] ? num(lead[0].lap_time) : null;
+    const onTrack = state.data?.tracks.some((t) => t.id === c.track_id);
+    const p = ch.previous;
+    return `
+      <div class="panel-head"><h2>Sfida della settimana</h2><span class="hint">${esc(endsIn(c.ends_at))}</span></div>
+      <div class="ch">
+        <div class="ch-card">
+          <div class="ch-k">Dal ${esc(fmtDay(c.week_start))} · estratte a caso tra tutte le piste e le auto del gioco</div>
+          <div class="ch-track">${esc(c.track)}</div>
+          <div class="ch-car">${clsBadge(chClass(c))}${c.car !== c.car_class ? `<span>${esc(c.car)}</span>` : ""}</div>
+        </div>
+        ${lead.length ? `<ol class="ch-lead">${lead.slice(0, 6).map((x, i) => `
+          <li class="${i === 0 ? "first" : ""}"><span class="pos">${i + 1}</span><span class="nick">${esc(x.nick)}</span>
+            <span class="time">${fmtLap(num(x.lap_time))}</span><span class="gap">${i ? fmtGap(num(x.lap_time) - best) : ""}</span></li>`).join("")}</ol>`
+          : `<div class="ch-empty">Nessuno ci ha ancora provato: il primo giro valido prende il comando.</div>`}
+        <div class="ch-actions">${onTrack ? `<button class="btn ghost sm" id="chGo">Vai alla classifica della pista</button>` : ""}</div>
+        ${p && p.winner_nick ? `<div class="ch-prev">${TROPHY}<span>Settimana scorsa: <b>${esc(p.winner_nick)}</b> · ${esc(p.track)} · ${esc(p.car)} · <span class="mono">${fmtLap(num(p.winner_time))}</span></span></div>` : ""}
+      </div>`;
+  }
+  function bannerHtml(ch) {
+    const p = ch?.previous, c = ch?.current;
+    if (!p || !p.winner_nick) return "";
+    // da lunedì a mercoledì (la demo lo mostra sempre); chiuso con la X non torna
+    const start = c ? new Date(c.week_start + "T00:00:00").getTime() : 0;
+    if (!ch.demo && (!c || Date.now() - start > CH_BANNER_DAYS * 86400000)) return "";
+    if (localStorage.getItem(`lmu-ch-${p.game}-${p.id}`)) return "";
+    const end = new Date(new Date(p.week_start + "T12:00:00").getTime() + 6 * 86400000).toISOString().slice(0, 10);
+    return `
+      <section class="ch-banner" data-ch="${esc(p.game)}-${esc(p.id)}">
+        <div class="ch-b-trophy">${TROPHY}</div>
+        <div class="ch-b-text">
+          <div class="ch-b-k">Sfida della settimana · ${esc(fmtDay(p.week_start))} – ${esc(fmtDay(end))}</div>
+          <div class="ch-b-w">Vinta da <b>${esc(p.winner_nick)}</b></div>
+          <div class="ch-b-d">${esc(p.track)} · ${esc(p.car)} · <span class="mono">${fmtLap(num(p.winner_time))}</span></div>
+        </div>
+        <button class="ch-b-x" aria-label="Chiudi" title="Chiudi">×</button>
+      </section>`;
+  }
+  function fillChallenge() {
+    const ch = state.challenge[state.game];
+    const $p = document.getElementById("challenge"), $b = document.getElementById("chBanner");
+    if (!$p || !$b) return;
+    $p.hidden = ch === undefined || ch === null;
+    if (!$p.hidden) $p.innerHTML = challengeHtml(ch);
+    $b.innerHTML = ch ? bannerHtml(ch) : "";
+    document.getElementById("chGo")?.addEventListener("click", () => {
+      state.trackId = ch.current.track_id;
+      state.cls = chClass(ch.current);
+      state.selKey = null;
+      persist();
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+    $b.querySelector(".ch-b-x")?.addEventListener("click", () => {
+      try { localStorage.setItem("lmu-ch-" + $b.querySelector(".ch-banner").dataset.ch, "1"); } catch { /* non importa */ }
+      $b.innerHTML = "";
+    });
+  }
+
   // ---------------------------------------------------------------- ultimi giri
   function renderFeed() {
     const d = state.data;
@@ -883,12 +1103,12 @@
       const valid = s.laps.filter((x) => x.valid);
       const best = valid.length ? Math.min(...valid.map((x) => num(x.lap_time))) : null;
       const isPb = best != null && Math.abs(best - (pbBest.get(s.key) ?? -1)) < 0.0005;
-      const isRec = best != null && Math.abs(best - (trackRec.get(`${l.track_id}|${clsId(l.car_class)}`) ?? -1)) < 0.0005;
+      const isRec = best != null && Math.abs(best - (trackRec.get(`${l.track_id}|${clsOf(l)}`) ?? -1)) < 0.0005;
       return `
         <li>
           <span class="when">${ago(new Date(s.last).toISOString())}</span>
           <div class="what">
-            <div class="l1">${esc(l.nick)} ${clsBadge(clsId(l.car_class))}
+            <div class="l1">${esc(l.nick)} ${clsBadge(clsOf(l))}
               ${isRec ? `<span class="badge rec">RECORD</span>` : isPb ? `<span class="badge pb">PERSONALE</span>` : ""}
               ${l.session_type ? `<span class="badge">${esc(SESSION_IT[l.session_type] || l.session_type)}</span>` : ""}</div>
             <div class="l2">${esc(l.track_display || l.track)} · ${esc(l.car)} · ${s.laps.length} giri, ${valid.length} validi</div>
@@ -947,21 +1167,26 @@
             </div>
           </div>`;
       }).join("");
-    $app.innerHTML = `<div class="section-label">Piloti del gruppo · ordinati per record di pista (per classe, passo, qualifica e lico)</div><div class="drivers">${cards}</div>`;
+    $app.innerHTML = `<div class="section-label">Piloti del gruppo · ordinati per record di pista (${isF1() ? "per squadra, passo e qualifica" : "per classe, passo, qualifica e lico"})</div><div class="drivers">${cards}</div>`;
   }
 
   // ---------------------------------------------------------------- pagine (#giri, #confronto, #reset)
   function parseHash() {
-    const [type, a, b, ...more] = decodeURIComponent(location.hash.slice(1)).split("/");
+    let parts = decodeURIComponent(location.hash.slice(1)).split("/");
+    // #f1, #f1/giri/<chiave>, #f1/confronto/...: le stesse pagine di LMU, con i dati della F1
+    const f1 = parts[0] === "f1";
+    if (f1) parts = parts.slice(1);
+    const [type, a, b, ...more] = parts;
     state.view = ["giri", "confronto", "reset", "cancella", "pulizia"].includes(type) ? { type, key: a || null, ref: b || null, more: more.filter(Boolean) } : null;
     // sezioni: senza hash la home (logo e scelta del gioco), #f1 il gioco F1, tutto il resto è LMU
-    state.section = state.view || type === "lmu" ? "lmu" : type === "f1" ? "f1" : "home";
+    state.section = f1 ? "f1" : state.view || type === "lmu" ? "lmu" : "home";
+    if (state.section !== "home") useGame(f1 ? "f1_25" : "lmu");
     state.openLap = null;
   }
   function goHome() {
-    history.pushState(null, "", location.pathname + location.search + "#lmu");
+    history.pushState(null, "", location.pathname + location.search + homeHref());
     state.view = null;
-    state.section = "lmu";
+    state.section = isF1() ? "f1" : "lmu";
     render();
   }
   function clearCaches() {
@@ -985,17 +1210,17 @@
     const d = state.data;
     if (d.legacy) return "";
     const peers = d.rows.filter((x) => x.track_id === r.track_id && x.kind === r.kind && x.hasTrace && x.key !== r.key);
-    const lapsBtn = state.era ? "" : `<a class="btn ghost sm" href="#giri/${enc(r.key)}">Tutti i giri</a>`;
+    const lapsBtn = state.era ? "" : `<a class="btn ghost sm" href="${H("giri/" + enc(r.key))}">Tutti i giri</a>`;
     let tel;
     if (!r.hasTrace) tel = `<span class="d-note">Telemetria: arriva con il prossimo record personale</span>`;
     else if (!peers.length) tel = `<span class="d-note">Telemetria pronta: manca un altro pilota con cui confrontarla</span>`;
-    else tel = `<a class="btn sm" href="#confronto/${enc(r.key)}">Confronta telemetria</a>`;
-    const del = state.mode === "live" && r.lapId != null ? `<a class="btn ghost sm del" href="#cancella/${enc(r.lapId)}">Cancella tempo</a>` : "";
+    else tel = `<a class="btn sm" href="${H("confronto/" + enc(r.key))}">Confronta telemetria</a>`;
+    const del = state.mode === "live" && r.lapId != null ? `<a class="btn ghost sm del" href="${H("cancella/" + enc(r.lapId))}">Cancella tempo</a>` : "";
     return `<div class="d-actions">${lapsBtn}${tel}${del}</div>`;
   }
 
   function viewHead(title, sub) {
-    return `<div class="view-head"><a class="back" href="#lmu">← Classifiche</a>
+    return `<div class="view-head"><a class="back" href="${homeHref()}">← Classifiche</a>
       <div><h1>${title}</h1>${sub ? `<div class="h-sub">${sub}</div>` : ""}</div></div>`;
   }
   function renderMissing() {
@@ -1049,32 +1274,34 @@
           return `<td class="r col-sec"><span class="sec ${g ? "green" : ""}">${fmtSec(v)}</span></td>`;
         }).join("");
         const used = l.fuel_start != null && l.fuel_end != null ? Math.max(0, l.fuel_start - l.fuel_end) : null;
+        const f1 = gameOf(l) === "f1_25";
         const wear = wearAvg(l);
         const tags = (l.pit_lap ? `<span class="badge">BOX</span>` : "") + (!l.valid && !l.pit_lap ? `<span class="badge bad">NON VALIDO</span>` : "") + (isPb ? `<span class="badge rec">MIGLIORE</span>` : "") + (l.valid ? qualiBadge(lapQuali(l)) + licoBadge(l) : "") + (l.has_trace ? `<span class="badge tel" title="Telemetria disponibile: tocca il giro">TEL</span>` : "");
         const open = state.openLap === l.id;
-        const del = l.valid && state.mode === "live" ? `<a class="btn ghost sm del" href="#cancella/${enc(l.id)}">Cancella questo giro</a>` : "";
-        const tel = l.has_trace ? `<a class="btn sm" href="#confronto/${enc("giro:" + l.id)}">Telemetria del giro</a>` : "";
-        const extra = open ? `<tr class="lap-ex"><td colspan="9"><div class="chips">${lapChips(l)}${tel}${del}</div></td></tr>` : "";
+        const del = l.valid && state.mode === "live" ? `<a class="btn ghost sm del" href="${H("cancella/" + enc(l.id))}">Cancella questo giro</a>` : "";
+        const tel = l.has_trace ? `<a class="btn sm" href="${H("confronto/" + enc("giro:" + l.id))}">Telemetria del giro</a>` : "";
+        const extra = open ? `<tr class="lap-ex"><td colspan="${f1 ? 10 : 9}"><div class="chips">${lapChips(l)}${tel}${del}</div></td></tr>` : "";
         return `<tr class="lap-row ${l.valid ? "" : "inv"} ${open ? "open" : ""}" data-lap="${esc(l.id)}">
             <td><span class="lap-n">${l.lap_no ?? "—"}</span>${tags}</td>
             <td class="r"><span class="time ${tc}">${fmtLap(l.lap_time)}</span></td>
             <td class="r"><span class="gap">${l.valid ? (isPb ? "" : fmtGap(l.lap_time - r.best)) : ""}</span></td>
             ${secs}
             <td class="r col-tyre"><span class="gap">${esc(l.tyre_front || "—")}</span></td>
-            <td class="r col-fuel"><span class="gap">${used == null ? "—" : used.toFixed(1) + " L"}</span></td>
+            <td class="r col-fuel"><span class="gap">${used == null ? "—" : used.toFixed(f1 ? 2 : 1) + " " + fuelUnit(l)}</span></td>
+            ${f1 ? `<td class="r col-ers"><span class="gap" title="Energia recuperata / usata nel giro">${l.ers_harvested == null && l.ers_deployed == null ? "—" : `+${num(l.ers_harvested ?? 0).toFixed(1)} / −${num(l.ers_deployed ?? 0).toFixed(1)}`}</span></td>` : ""}
             <td class="r col-wear"><span class="gap">${wear == null ? "—" : fmtWear(wear)}</span></td>
           </tr>${extra}`;
       }).join("");
       return `<div class="panel ev">
           <div class="panel-head"><h2>${esc(eveningLabel(day))}</h2><span class="hint">${list.length} giri · migliore ${fmtLap(bestEv)}</span></div>
           <div style="overflow-x:auto"><table class="board laps">
-            <thead><tr><th>Giro</th><th class="r">Tempo</th><th class="r">Distacco</th><th class="r col-sec">S1</th><th class="r col-sec">S2</th><th class="r col-sec">S3</th><th class="r col-tyre">Gomme</th><th class="r col-fuel">Benzina</th><th class="r col-wear" title="Gomma consumata nel giro, media delle 4 gomme">Usura</th></tr></thead>
+            <thead><tr><th>Giro</th><th class="r">Tempo</th><th class="r">Distacco</th><th class="r col-sec">S1</th><th class="r col-sec">S2</th><th class="r col-sec">S3</th><th class="r col-tyre">Gomme</th><th class="r col-fuel">Benzina</th>${isF1() ? `<th class="r col-ers" title="Batteria: MJ recuperati / usati nel giro">Batteria MJ</th>` : ""}<th class="r col-wear" title="Gomma consumata nel giro, media delle 4 gomme">Usura</th></tr></thead>
             <tbody>${rowsHtml}</tbody></table></div></div>`;
     }).join("");
 
     const exported = new Date().toLocaleString("it-IT", { dateStyle: "long", timeStyle: "short" });
     $app.innerHTML = head + `
-      <div class="print-only print-head">LMU Telemetry · esportato il ${esc(exported)}${state.validOnly ? " · solo giri validi" : ""}
+      <div class="print-only print-head">${GAME_NAME[state.game]} · esportato il ${esc(exported)}${state.validOnly ? " · solo giri validi" : ""}
         · viola = giro migliore, verde = migliore della serata, barrato = non valido</div>
       <div class="lap-stats">
         <div class="mini"><div class="k">Giro migliore</div><div class="v" style="color:var(--purple)">${fmtLap(r.best)}</div></div>
@@ -1097,7 +1324,7 @@
     document.getElementById("lapsPdf").addEventListener("click", () => {
       const title = document.title;
       const day = new Date().toLocaleDateString("sv-SE");
-      document.title = `LMU giri - ${r.nick} - ${r.track} - ${r.car} - ${day}`.replace(/[\\/:*?"<>|]/g, "");
+      document.title = `${isF1() ? "F1" : "LMU"} giri - ${r.nick} - ${r.track} - ${r.car} - ${day}`.replace(/[\\/:*?"<>|]/g, "");
       const restore = () => { document.title = title; window.removeEventListener("afterprint", restore); };
       window.addEventListener("afterprint", restore);
       window.print();
@@ -1128,7 +1355,13 @@
       `<span class="chip">${esc(SESSION_IT[l.session_type] || l.session_type || "")}${l.online ? " · online" : ""}</span>`,
       `<span class="chip">Ora <b>${new Date(l.driven_at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}</b></span>`,
       l.tyre_front && `<span class="chip">Gomme <b>${esc(l.tyre_front)}${l.tyre_rear && l.tyre_rear !== l.tyre_front ? " / " + esc(l.tyre_rear) : ""}</b></span>`,
-      l.fuel_start != null && `<span class="chip">Benzina <b>${num(l.fuel_start).toFixed(1)} → ${l.fuel_end != null ? num(l.fuel_end).toFixed(1) : "—"} L</b></span>`,
+      l.fuel_start != null && `<span class="chip">Benzina <b>${num(l.fuel_start).toFixed(1)} → ${l.fuel_end != null ? num(l.fuel_end).toFixed(1) : "—"} ${fuelUnit(l)}</b></span>`,
+      l.ers_start != null && `<span class="chip">Batteria <b>${mj(l.ers_start)} → ${mj(l.ers_end)}</b></span>`,
+      (l.ers_harvested != null || l.ers_deployed != null) && `<span class="chip" title="${l.ers_harvest_limit != null ? "Limite di recupero del giro " + mj(l.ers_harvest_limit) : ""}">Recuperata <b>${mj(l.ers_harvested)}</b> Usata <b>${mj(l.ers_deployed)}</b></span>`,
+      l.overtake_s != null && `<span class="chip">Sorpasso <b>${num(l.overtake_s).toFixed(1)} s</b></span>`,
+      l.aero_straight_s != null && `<span class="chip" title="Aerodinamica attiva in modalità rettilineo">Aero rettilineo <b>${num(l.aero_straight_s).toFixed(1)} s</b></span>`,
+      l.tyre_age != null && `<span class="chip">Gomme di <b>${l.tyre_age} giri</b></span>`,
+      l.weather != null && `<span class="chip">Meteo <b>${WEATHER_IT[l.weather] ?? l.weather}</b></span>`,
       l.ve_start ? `<span class="chip">Energia <b>${pct(num(l.ve_start))} → ${pct(num(l.ve_end))}</b>${used(l.ve_start, l.ve_end, (a, b) => ` (−${((a - b) * 100).toFixed(1)}%)`) || ""}</span>` : "",
       w && `<span class="chip">Usura gomme <b>AS ${fmtWear(w[0])} · AD ${fmtWear(w[1])} · PS ${fmtWear(w[2])} · PD ${fmtWear(w[3])}</b></span>`,
       l.stint_lap != null && `<span class="chip">Giro stint <b>${l.stint_lap}</b></span>`,
@@ -1158,8 +1391,8 @@
     const best = state.data.byKey.get(rowKey(l));
     const row = {
       key: "giro:" + l.id, nick: `${l.nick} · giro ${l.lap_no ?? ""}`.trim(), driver_id: l.driver_id,
-      track_id: l.track_id, track: l.track_display || l.track, car_id: l.car_id, car: l.car, cls: clsId(l.car_class),
-      best: num(l.lap_time), lapId: l.id, hasTrace: !!l.has_trace, kind: kindOf(l), era: l.era_id ?? 0,
+      track_id: l.track_id, track: l.track_display || l.track, car_id: l.car_id, car: l.car, cls: clsOf(l),
+      best: num(l.lap_time), lapId: l.id, hasTrace: !!l.has_trace, kind: kindOf(l), era: l.era_id ?? 0, game: gameOf(l),
       lap: { length: num(l.length_m) }, own: best && best.lapId !== l.id && best.hasTrace ? best : null,
     };
     state.lapRows.set(id, row);
@@ -1224,7 +1457,7 @@
     cons.innerHTML = consistency(myLaps);
     document.getElementById("cmp").appendChild(cons);
     function go(refKey, keys) {
-      location.hash = `#confronto/${[r.key, refKey, ...keys].map(enc).join("/")}`;
+      location.hash = H(`confronto/${[r.key, refKey, ...keys].map(enc).join("/")}`);
     }
   }
 
@@ -1253,6 +1486,10 @@
   function renderReset() {
     const d = state.data;
     const head = viewHead("Reset classifiche", "Quando un aggiornamento di LMU cambia la fisica o il BoP");
+    if (isF1()) {
+      $app.innerHTML = viewHead("Reset classifiche F1") + `<div class="empty" style="padding:40px"><p>Il reset delle classifiche della F1 non c'è ancora: per ora si possono resettare solo quelle di LMU.</p></div>`;
+      return;
+    }
     if (state.mode === "demo" || d.legacy) {
       $app.innerHTML = head + `<div class="empty" style="padding:40px"><p>${state.mode === "demo" ? "Non disponibile nella demo." : "Prima va eseguito l'aggiornamento del database (002_telemetria_reset.sql)."}</p></div>`;
       return;
@@ -1300,7 +1537,7 @@
           <h2>Confermi il reset?</h2>
           <p>Verranno archiviati <b>${res.records}</b> giri migliori ${esc(scope)}${body.p_label ? ` con il nome «${esc(body.p_label)}»` : ""}. Da adesso le classifiche ${esc(scope)} ripartono da zero.</p>
           <div class="rs-msg" id="rsMsg2"></div>
-          <div class="rs-actions"><button class="btn danger" id="rsGo">Sì, resetta</button><a class="btn ghost" href="#lmu">Annulla</a></div>
+          <div class="rs-actions"><button class="btn danger" id="rsGo">Sì, resetta</button><a class="btn ghost" href="${homeHref()}">Annulla</a></div>
         </div>`;
       const go = document.getElementById("rsGo");
       go.addEventListener("click", async () => {
@@ -1311,7 +1548,7 @@
         if (!done.ok) { go.disabled = false; $m2.textContent = errText(done); $m2.className = "rs-msg bad"; return; }
         document.getElementById("rsBody").innerHTML = `<div class="rs-confirm"><h2>Reset fatto</h2>
           <p>Le classifiche ${esc(scope)} ripartono da zero. I ${done.records} record di prima sono nell'archivio.</p>
-          <div class="rs-actions"><a class="btn" href="#lmu">Vai alle classifiche</a></div></div>`;
+          <div class="rs-actions"><a class="btn" href="${homeHref()}">Vai alle classifiche</a></div></div>`;
         clearCaches();
         state.era = null;
         state.reloadOnHome = true; // i dati si ricaricano tornando alle classifiche
@@ -1345,7 +1582,7 @@
           <p>Stai per cancellare ${what}. Il giro diventa <b>non valido</b>: se era il giro migliore, al suo posto sale il miglior giro rimasto del pilota.</p>
           <label>PIN (lo stesso del reset)<input id="dlPin" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
           <div class="rs-msg" id="dlMsg"></div>
-          <div class="rs-actions"><button class="btn" id="dlCheck">Continua</button><a class="btn ghost" href="#lmu">Annulla</a></div>
+          <div class="rs-actions"><button class="btn" id="dlCheck">Continua</button><a class="btn ghost" href="${homeHref()}">Annulla</a></div>
         </div>
       </div>`;
     const $msg = document.getElementById("dlMsg");
@@ -1375,7 +1612,7 @@
           <p>Cancello il giro <b>${fmtLap(num(res.lap_time))}</b> di <b>${esc(res.nick)}</b> · ${esc(res.track)} · ${esc(res.car)} · ${esc(when)}.</p>
           <p>${after}</p>
           <div class="rs-msg" id="dlMsg2"></div>
-          <div class="rs-actions"><button class="btn danger" id="dlGo">Sì, cancella</button><a class="btn ghost" href="#lmu">Annulla</a></div>
+          <div class="rs-actions"><button class="btn danger" id="dlGo">Sì, cancella</button><a class="btn ghost" href="${homeHref()}">Annulla</a></div>
         </div>`;
       const go = document.getElementById("dlGo");
       go.addEventListener("click", async () => {
@@ -1387,7 +1624,7 @@
         const msg = done.removed ? "Il pilota esce da questa classifica." : done.new_best != null ? `Nuovo giro migliore del pilota: ${fmtLap(num(done.new_best))}.` : "La classifica è aggiornata.";
         document.getElementById("dlBody").innerHTML = `<div class="rs-confirm"><h2>Tempo cancellato</h2>
           <p>${esc(msg)}</p>
-          <div class="rs-actions"><a class="btn" href="#lmu">Vai alle classifiche</a></div></div>`;
+          <div class="rs-actions"><a class="btn" href="${homeHref()}">Vai alle classifiche</a></div></div>`;
         clearCaches();
         state.reloadOnHome = true; // i dati si ricaricano tornando alle classifiche
       });
@@ -1460,7 +1697,7 @@
           </select></label>
           <label>PIN (lo stesso di "Cancella tempo")<input id="pgPin" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
           <div class="rs-msg" id="pgMsg"></div>
-          <div class="rs-actions"><button class="btn" id="pgCheck">Continua</button><a class="btn ghost" href="#lmu">Annulla</a></div>
+          <div class="rs-actions"><button class="btn" id="pgCheck">Continua</button><a class="btn ghost" href="${homeHref()}">Annulla</a></div>
         </div>
       </div>`;
     const $body = document.getElementById("pgBody");
@@ -1487,7 +1724,7 @@
           <h2>Confermi la pulizia?</h2>
           <p>Cancello <b>${num(res.laps).toLocaleString("it-IT")}</b> giri fatti prima del <b>${esc(until)}</b> che non sono giri migliori, con la loro telemetria. Non si può annullare.</p>
           <div class="rs-msg" id="pgMsg2"></div>
-          <div class="rs-actions"><button class="btn danger" id="pgGo">Sì, cancella</button><a class="btn ghost" href="#lmu">Annulla</a></div>
+          <div class="rs-actions"><button class="btn danger" id="pgGo">Sì, cancella</button><a class="btn ghost" href="${homeHref()}">Annulla</a></div>
         </div>`;
       const go = document.getElementById("pgGo");
       const $m2 = document.getElementById("pgMsg2");
@@ -1501,7 +1738,7 @@
         $body.innerHTML = `<div class="rs-confirm"><h2>Pulizia fatta</h2>
           <p>Cancellati <b>${num(done.laps).toLocaleString("it-IT")}</b> giri${done.traces ? ` e ${num(done.traces).toLocaleString("it-IT")} telemetrie scadute` : ""}.</p>
           <p>Il contatore in alto può scendere di poco: il database tiene lo spazio liberato e lo riusa per i giri nuovi, quindi per un bel po' non cresce. Per farlo scendere davvero: SQL Editor di Supabase, <code>vacuum full public.lap_traces, public.laps;</code></p>
-          <div class="rs-actions"><a class="btn" href="#lmu">Vai alle classifiche</a></div></div>`;
+          <div class="rs-actions"><a class="btn" href="${homeHref()}">Vai alle classifiche</a></div></div>`;
         clearCaches();
         state.reloadOnHome = true; // i dati si ricaricano tornando alle classifiche
         loadUsage();
@@ -1511,6 +1748,17 @@
 
   // ---------------------------------------------------------------- generale
   function renderEmpty() {
+    if (isF1()) {
+      $app.innerHTML = `
+      <div class="empty">
+        <img src="icons/logo-f1-25.png" alt="F1 25" width="240" style="max-width:60%;height:auto;opacity:.9">
+        <h2>Nessun giro di F1 ancora</h2>
+        <p>Qui arriveranno classifiche, telemetria e batteria dei giri di F1 25 (stagione 2026), mandati da <b>LMU Tracker</b>.</p>
+        <button class="btn" id="goDemo">Guarda la demo</button>
+      </div>`;
+      document.getElementById("goDemo").addEventListener("click", () => setMode("demo"));
+      return;
+    }
     $app.innerHTML = `
       <div class="empty">
         <img src="icons/icon-192.png" alt="" width="64" height="64" style="border-radius:16px;opacity:.9">
@@ -1523,10 +1771,14 @@
 
   // ---------------------------------------------------------------- home: logo grande e scelta del gioco
   function renderHome() {
-    const d = state.data;
-    const lmuMeta = d && !d.legacy
-      ? `${new Set(d.rows.map((r) => r.track_id)).size} piste · ${new Set(d.rows.map((r) => r.nick)).size} piloti`
-      : "Classifiche e telemetria";
+    const raw = state.raw;
+    const meta = (g, none) => {
+      if (!raw || raw.legacy) return none;
+      const pb = raw.pb.filter((p) => gameOf(p) === g);
+      return pb.length ? `${new Set(pb.map((p) => p.track_id)).size} piste · ${new Set(pb.map((p) => p.driver_id)).size} piloti` : none;
+    };
+    const lmuMeta = meta("lmu", "Classifiche e telemetria");
+    const f1Meta = meta("f1_25", "In arrivo");
     $app.innerHTML = `
       <section class="home">
         <img src="icons/logo-firl-big.png" alt="FIRL Championship - Italian Racing League" class="home-logo" width="1400" height="373">
@@ -1538,27 +1790,30 @@
           </a>
           <a class="game-btn f1" href="#f1">
             <img class="g-logo" src="icons/logo-f1-25.png" alt="EA Sports F1 25 · 2026 Season Pack" width="600" height="188">
-            <span class="g-meta">In arrivo</span>
+            <span class="g-meta">${esc(f1Meta)}</span>
           </a>
         </div>
       </section>`;
-  }
-
-  function renderF1() {
-    $app.innerHTML = `
-      <div class="empty">
-        <h2>F1 · in arrivo</h2>
-        <p>Qui arriveranno classifiche, telemetria e batteria dei giri di F1 25 (stagione 2026), mandati da LMU Tracker.</p>
-        <a class="btn ghost" href="#">← Torna alla home</a>
-      </div>`;
   }
 
   function render() {
     document.body.dataset.section = state.section;
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", !state.view && t.dataset.tab === state.tab));
     if (state.section === "home") return renderHome();
-    if (state.section === "f1") return renderF1();
-    if (!state.data) return;
+    $footGame.textContent = GAME_NAME[state.game];
+    document.querySelector(".brand-name").innerHTML = isF1() ? "F1 <b>TELEMETRY</b>" : "LMU <b>TELEMETRY</b>";
+    $footReset.href = H("reset");
+    if (state.needLoad) { state.needLoad = false; state.data = null; load(); }
+    if (!state.data) {
+      $app.innerHTML = `<div class="loading"><div class="spinner"></div>Carico i tempi…</div>`;
+      return;
+    }
+    if (state.data.game !== state.game) {
+      // cambio di sezione: stessi dati scaricati, si rifà solo la classifica del gioco giusto
+      state.data = build(state.raw);
+      updateBaseline(state.raw);
+    }
+    if (isF1() && state.kind === "lico") state.kind = "pace";
     if (state.view?.type === "giri") renderLaps();
     else if (state.view?.type === "confronto") renderCompare();
     else if (state.view?.type === "reset") renderReset();
@@ -1596,7 +1851,7 @@
     state.raw = raw;
     state.data = build(raw);
     updateBaseline(raw);
-    if (compare && prev && state.mode === "live" && !state.era) markMoves(prev, state.data);
+    if (compare && prev && prev.game === state.data.game && state.mode === "live" && !state.era) markMoves(prev, state.data);
     setStatus();
     $updated.textContent = `Aggiornato alle ${new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
     // nelle pagine di dettaglio non si ridisegna: i dati nuovi si vedono tornando alla classifica
@@ -1606,15 +1861,18 @@
   async function load(silent) {
     lastFull = Date.now();
     $refresh.classList.add("spin");
-    if (!silent && !state.data && state.section === "lmu") $app.innerHTML = `<div class="loading"><div class="spinner"></div>Carico i tempi…</div>`;
+    if (!silent && !state.data && state.section !== "home") $app.innerHTML = `<div class="loading"><div class="spinner"></div>Carico i tempi…</div>`;
     loadUsage();
     try {
       const raw = await source().overview();
+      // sfida: quella del gioco aperto si aggiorna sul posto, quella dell'altro si ricarica quando si apre
+      for (const g of Object.keys(state.challenge)) if (g !== state.game || !silent) delete state.challenge[g];
       applyData(raw, !!silent);
+      if (silent && state.section !== "home") loadChallenge(state.game);
     } catch (e) {
       $status.className = "status error";
       $status.textContent = "OFFLINE";
-      if (!state.data && state.section === "lmu") {
+      if (!state.data && state.section !== "home") {
         $app.innerHTML = `<div class="empty"><h2>Server non raggiungibile</h2><p>Controlla la connessione e riprova.</p>
           <div style="display:flex;gap:8px"><button class="btn" id="retry">Riprova</button><button class="btn ghost" id="goDemo">Guarda la demo</button></div></div>`;
         document.getElementById("retry").addEventListener("click", () => load());
@@ -1629,7 +1887,7 @@
     t.addEventListener("click", () => {
       state.tab = t.dataset.tab;
       persist();
-      if (state.view || state.section !== "lmu") goHome();
+      if (state.view || state.section === "home") goHome();
       else render();
     })
   );
