@@ -74,7 +74,8 @@ button { font: inherit; color: inherit; }
 }
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand-mark { width: 40px; height: 40px; border-radius: 10px; }
-.brand-name { font-size: 20px; letter-spacing: 0.08em; font-weight: 600; }
+.brand-logo { height: 56px; width: auto; display: block; }
+.brand-name { font-size: 20px; letter-spacing: 0.08em; font-weight: 600; white-space: nowrap; }
 .brand-name b { font-weight: 900; color: var(--accent); }
 .brand-sub { color: var(--muted); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; }
 .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
@@ -93,6 +94,12 @@ button { font: inherit; color: inherit; }
 .usage.bad .usage-bar i, .usage-bar.bad i { background: var(--red); }
 .usage.bad { color: var(--red); }
 .usage-bar.big { width: 100%; height: 10px; border-radius: 5px; }
+.usage-txt { white-space: nowrap; }
+@media (max-width: 520px) {
+  .brand > div { display: none; }   /* sul telefono basta il logo */
+  .usage { padding: 6px 10px; }
+  .usage .usage-bar { display: none; }
+}
 .pg-usage { display: grid; gap: 10px; }
 .pg-big { font-size: 28px; font-weight: 700; }
 .pg-big span { font-size: 14px; color: var(--muted); font-weight: 500; }
@@ -387,6 +394,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 20px clamp(16px, 4vw, 40px) 4
   .board td, .board th { padding: 9px 6px; }
   .sec { font-size: 11px; }
   .brand-sub { display: none; }
+  .brand-logo { height: 40px; }
   .trkver { display: none; }
 }
 @media (max-width: 520px) {
