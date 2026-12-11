@@ -26,20 +26,20 @@
   ];
 
   const CARS = [
-    { model: "Ferrari 499P", cls: "Hypercar", k: 1.0 },
-    { model: "Porsche 963", cls: "Hypercar", k: 1.002 },
-    { model: "Toyota GR010 Hybrid", cls: "Hypercar", k: 1.001 },
-    { model: "Cadillac V-Series.R", cls: "Hypercar", k: 1.003 },
-    { model: "BMW M Hybrid V8", cls: "Hypercar", k: 1.004 },
-    { model: "Alpine A424", cls: "Hypercar", k: 1.003 },
-    { model: "Peugeot 9X8", cls: "Hypercar", k: 1.005 },
-    { model: "Oreca 07 Gibson", cls: "LMP2", k: 1.062 },
-    { model: "Ferrari 296 LMGT3", cls: "LMGT3", k: 1.134 },
-    { model: "Porsche 911 GT3 R LMGT3", cls: "LMGT3", k: 1.136 },
-    { model: "BMW M4 LMGT3", cls: "LMGT3", k: 1.137 },
-    { model: "Aston Martin Vantage AMR LMGT3", cls: "LMGT3", k: 1.138 },
-    { model: "Corvette Z06 LMGT3.R", cls: "LMGT3", k: 1.135 },
-    { model: "McLaren 720S LMGT3 Evo", cls: "LMGT3", k: 1.137 },
+    { model: "Ferrari 499P 2026", cls: "Hypercar", k: 1.0 },
+    { model: "Porsche 963 2026", cls: "Hypercar", k: 1.002 },
+    { model: "Toyota GR010 Hybrid 2025", cls: "Hypercar", k: 1.001 },
+    { model: "Cadillac V-Series.R 2026", cls: "Hypercar", k: 1.003 },
+    { model: "BMW M Hybrid V8 2026", cls: "Hypercar", k: 1.004 },
+    { model: "Alpine A424 2025", cls: "Hypercar", k: 1.003 },
+    { model: "Peugeot 9X8 2026", cls: "Hypercar", k: 1.005 },
+    { model: "Oreca 07 Gibson 2026", cls: "LMP2", k: 1.062 },
+    { model: "Ferrari 296 LMGT3 2025", cls: "LMGT3", k: 1.134 },
+    { model: "Porsche 911 GT3 R LMGT3 2026", cls: "LMGT3", k: 1.136 },
+    { model: "BMW M4 LMGT3 2026", cls: "LMGT3", k: 1.137 },
+    { model: "Aston Martin Vantage AMR LMGT3 2025", cls: "LMGT3", k: 1.138 },
+    { model: "Corvette Z06 LMGT3.R 2026", cls: "LMGT3", k: 1.135 },
+    { model: "McLaren 720S LMGT3 Evo 2026", cls: "LMGT3", k: 1.137 },
   ];
 
   const DRIVERS = [

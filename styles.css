@@ -858,6 +858,11 @@ body[data-section="home"] .topbar { justify-content: flex-end; }
 }
 @media (prefers-reduced-motion: reduce) { .ch-banner, .ch-banner::after { animation: none; } }
 
+/* filtro "solo l'auto della sfida" sopra la classifica */
+.car-filter { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 12px; border: 1px solid var(--accent); border-radius: 999px; background: rgba(232, 32, 42, 0.12); font-size: 13px; color: var(--text, #fff); }
+.car-filter b { font-weight: 700; }
+.car-filter button { width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--accent); color: #fff; font-size: 15px; line-height: 1; cursor: pointer; }
+
 @media print {
   @page { size: A4; margin: 12mm; }
   :root {
