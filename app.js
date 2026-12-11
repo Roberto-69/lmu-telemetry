@@ -153,6 +153,7 @@
     mode: params.has("demo") ? "demo" : "live",
     game: "lmu",         // gioco della sezione aperta (o dell'ultima aperta, sulla home)
     byGame: saved.byGame || {},  // pista e classe scelte nell'altro gioco
+    carFilter: null,     // { game, name, re }: solo l'auto della sfida (bottone del pannello sfida)
     tab: saved.tab || "board",
     trackId: saved.trackId ?? null,
     cls: CLASS_LABEL[saved.cls] ? saved.cls : "all",
@@ -330,8 +331,15 @@
     purge(body) {
       return rpc("purge_laps", body);
     },
-    challenge(game) {
-      return rpc("weekly_challenge", { p_game: game });
+    async challenge(game) {
+      const res = await rpc("weekly_challenge", { p_game: game });
+      if (res?.current?.id) {
+        try {
+          const x = await api(`challenges?select=car_match&id=eq.${res.current.id}`);
+          res.current.car_match = x[0]?.car_match || null;
+        } catch { /* senza 012: vale il nome esatto */ }
+      }
+      return res;
     },
   };
 
@@ -580,7 +588,7 @@
     if (!b) return null;
     const base = b.best;
     let rows = track.rows
-      .filter((r) => r.kind === state.kind && (state.cls === "all" || r.cls === state.cls) && base[r.key] != null)
+      .filter((r) => r.kind === state.kind && inFilter(r) && base[r.key] != null)
       .map((r) => ({ id: state.perDriver ? r.driver_id : r.key, best: base[r.key] }));
     if (state.perDriver) {
       const by = new Map();
@@ -607,8 +615,14 @@
   }
 
   // ---------------------------------------------------------------- classifica
+  // Righe che passano i filtri: classe scelta e, se aperta dalla sfida, solo quell'auto (con l'anno)
+  function inFilter(r) {
+    if (state.cls !== "all" && r.cls !== state.cls) return false;
+    const f = state.carFilter;
+    return !f || f.game !== state.game || (f.re.test(r.car) && (!f.cls || r.rawCls === f.cls));
+  }
   function boardRows(track) {
-    let rows = track.rows.filter((r) => r.kind === state.kind && (state.cls === "all" || r.cls === state.cls));
+    let rows = track.rows.filter((r) => r.kind === state.kind && inFilter(r));
     if (state.perDriver) {
       const byDriver = new Map();
       for (const r of rows) {
@@ -627,6 +641,7 @@
     if (state.cls !== "all" && isTeam(state.cls) !== isF1()) state.cls = "all"; // classe dell'altro gioco
     let track = d.tracks.find((t) => t.id === state.trackId) || d.tracks[0];
     state.trackId = track.id;
+    const carF = state.carFilter && state.carFilter.game === state.game ? state.carFilter : null;
     const rows = boardRows(track);
     if (!rows.find((r) => r.key === state.selKey)) state.selKey = rows[0]?.key ?? null;
 
@@ -643,7 +658,7 @@
     const liveHere = [...live.values()].filter((l) => l.track_id === track.id);
 
     const trackCards = d.tracks.map((t) => {
-      const tr = t.rows.filter((r) => r.kind === state.kind && (state.cls === "all" || r.cls === state.cls));
+      const tr = t.rows.filter((r) => r.kind === state.kind && inFilter(r));
       const rec = tr.reduce((a, r) => (!a || r.best < a.best ? r : a), null);
       const drivers = new Set(t.rows.map((r) => r.driver_id)).size;
       const nOn = [...live.values()].filter((l) => l.track_id === t.id).length;
@@ -707,13 +722,14 @@
 
       <div class="filters">
         <div class="seg" id="cls">${clsButtons}</div>
+        ${carF ? `<span class="car-filter" title="Classifica della pista con solo l'auto della sfida della settimana">Solo <b>${esc(carF.name)}</b><button id="carFilterX" aria-label="Togli il filtro" title="Torna alla classifica di tutte le auto">×</button></span>` : ""}
         <label class="switch"><input type="checkbox" id="perDriver" ${state.perDriver ? "checked" : ""}>Solo la miglior auto di ogni pilota</label>
         ${eraSelectHtml()}
       </div>
 
       <section class="hero">
         <div>
-          <div class="section-label" style="margin:0 0 4px">${state.era ? `<span class="badge arch">ARCHIVIO</span> ` : ""}${state.cls === "all" ? (isF1() ? "Tutte le squadre" : "Tutte le classi") : esc(clsLabel(state.cls))}</div>
+          <div class="section-label" style="margin:0 0 4px">${state.era ? `<span class="badge arch">ARCHIVIO</span> ` : ""}${carF ? "Sfida della settimana · " + esc(carF.name) : state.cls === "all" ? (isF1() ? "Tutte le squadre" : "Tutte le classi") : esc(clsLabel(state.cls))}</div>
           <h1>${esc(track.name)}</h1>
           <div class="h-sub">${km(track.length)} · ${rows.length} in classifica · ${totalLaps} giri validi</div>
           ${liveHere.length ? `<div class="h-live"><span class="live-dot"></span>In pista ora: ${liveHere.map((l) => esc(l.nick)).join(", ")}</div>` : ""}
@@ -735,7 +751,7 @@
               <th class="r col-ideal">Ideale</th><th class="r col-laps">Giri</th><th class="r col-when">Quando</th>
             </tr></thead>
             <tbody>${body}</tbody>
-          </table></div>` : `<div class="empty" style="padding:40px">Nessun giro ${{ quali: "da qualifica", lico: "in lift and coast" }[state.kind] || "di passo"}${state.cls === "all" ? "" : isF1() ? " con questa squadra" : " in questa classe"} su questa pista.</div>`}
+          </table></div>` : `<div class="empty" style="padding:40px">Nessun giro ${{ quali: "da qualifica", lico: "in lift and coast" }[state.kind] || "di passo"}${carF ? " con questa auto" : state.cls === "all" ? "" : isF1() ? " con questa squadra" : " in questa classe"} su questa pista.</div>`}
         </div>
         <div class="side">
           <div class="panel" id="detail">${renderDetailHtml(rows, leader)}</div>
@@ -757,7 +773,7 @@
   // Scelta tra classifica passo e qualifica, con quanti sono in ciascuna (con i filtri attuali)
   function kindSegHtml(track) {
     const count = (k) => {
-      const rows = track.rows.filter((r) => r.kind === k && (state.cls === "all" || r.cls === state.cls));
+      const rows = track.rows.filter((r) => r.kind === k && inFilter(r));
       return state.perDriver ? new Set(rows.map((r) => r.driver_id)).size : rows.length;
     };
     const tip = isF1() ? {
@@ -941,8 +957,9 @@
       requestAnimationFrame(upd);
     }
     $app.querySelectorAll("[data-cls]").forEach((b) =>
-      b.addEventListener("click", () => { state.cls = b.dataset.cls; state.selKey = null; persist(); render(); })
+      b.addEventListener("click", () => { state.cls = b.dataset.cls; state.carFilter = null; state.selKey = null; persist(); render(); })
     );
+    document.getElementById("carFilterX")?.addEventListener("click", () => { state.carFilter = null; state.selKey = null; render(); });
     $app.querySelectorAll("[data-kind]").forEach((b) =>
       b.addEventListener("click", () => { state.kind = b.dataset.kind; state.selKey = null; persist(); render(); })
     );
@@ -1006,6 +1023,14 @@
     return "finisce tra " + (d ? `${d} g ${h} h` : h ? `${h} h ${m} min` : `${m} min`);
   }
   const chClass = (c) => clsOf({ game: c.game, car_class: c.car_class });
+  // Le auto che valgono per la sfida: la regola del database (car_match, espressione di Postgres) in JS
+  function carRegex(c) {
+    if (c.car_match) {
+      try { return new RegExp(c.car_match.replace(/\\[mM]/g, "\\b"), "i"); } catch { /* sotto: nome esatto */ }
+    }
+    const exact = new RegExp("^" + String(c.car).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i");
+    return exact;
+  }
   function challengeHtml(ch) {
     const c = ch?.current;
     if (!c) return `<div class="panel-head"><h2>Sfida della settimana</h2></div><div class="ch-empty">La prima sfida si estrae quando il gruppo avrà girato su qualche pista.</div>`;
@@ -1025,7 +1050,7 @@
           <li class="${i === 0 ? "first" : ""}"><span class="pos">${i + 1}</span><span class="nick">${esc(x.nick)}</span>
             <span class="time">${fmtLap(num(x.lap_time))}</span><span class="gap">${i ? fmtGap(num(x.lap_time) - best) : ""}</span></li>`).join("")}</ol>`
           : `<div class="ch-empty">Nessuno ci ha ancora provato: il primo giro valido prende il comando.</div>`}
-        <div class="ch-actions">${onTrack ? `<button class="btn ghost sm" id="chGo">Vai alla classifica della pista</button>` : ""}</div>
+        <div class="ch-actions">${onTrack ? `<button class="btn ghost sm" id="chGo">Classifica di quest'auto su questa pista</button>` : ""}</div>
         ${p && p.winner_nick ? `<div class="ch-prev">${TROPHY}<span>Settimana scorsa: <b>${esc(p.winner_nick)}</b> · ${esc(p.track)} · ${esc(p.car)} · <span class="mono">${fmtLap(num(p.winner_time))}</span></span></div>` : ""}
       </div>`;
   }
@@ -1057,7 +1082,8 @@
     $b.innerHTML = ch ? bannerHtml(ch) : "";
     document.getElementById("chGo")?.addEventListener("click", () => {
       state.trackId = ch.current.track_id;
-      state.cls = chClass(ch.current);
+      state.cls = "all";
+      state.carFilter = { game: ch.current.game, name: ch.current.car, re: carRegex(ch.current), cls: ch.current.car_class || null };
       state.selKey = null;
       persist();
       render();
