@@ -602,13 +602,169 @@ select, .reset input {
   .ms { grid-template-columns: 80px 1fr 58px; }
 }
 
+/* ---------- stile FIRL (11/12/2026), sopra quello di base ----------
+   Idea: i colori del logo FIRL (rosso, bianco, nero) al posto del giallo, look "muro dei box":
+   titoli in corsivo pesante, angoli più vivi, classifica come la torre dei tempi. */
+
+:root {
+  --bg: #08090c;
+  --bg-2: #0e1014;
+  --surface: #121419;
+  --surface-2: #1a1d24;
+  --line: #22262f;
+  --line-2: #323844;
+  --text: #f4f5f7;
+  --muted: #9298a5;
+  --faint: #5d6370;
+
+  --accent: #e8202a;          /* rosso FIRL */
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(232, 32, 42, 0.12);
+  --radius: 6px;
+}
+
+body {
+  background:
+    linear-gradient(180deg, rgba(232, 32, 42, 0.10), transparent 260px),
+    var(--bg);
+}
+
+/* ---------- testata ---------- */
+.stripe { height: 4px; }
+.stripe span:nth-child(1) { background: #009246; }   /* tricolore */
+.stripe span:nth-child(2) { background: #f1f2f1; }
+.stripe span:nth-child(3) { background: #ce2b37; }
+
+.brand-name { font-style: italic; font-weight: 900; letter-spacing: 0.04em; font-size: 22px; }
+.brand-name b { color: var(--accent); }
+.brand-sub { letter-spacing: 0.18em; }
+.brand > div { padding-left: 14px; border-left: 2px solid var(--line-2); }
+
+.usage, .trkver, .status { border-radius: 4px; }
+.icon-btn { border-radius: 4px; }
+.status.demo { color: #fff; background: var(--accent); border-color: var(--accent); }
+.status.demo::before { background: #fff; }
+.status.demo a { color: #fff; }
+
+/* schede: blocco obliquo al posto della riga sotto */
+.tabs { gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 0; }
+.tab {
+  position: relative; padding: 11px 18px; font-style: italic; font-weight: 900; letter-spacing: 0.08em;
+  border-bottom: 0;
+}
+.tab::before {
+  content: ""; position: absolute; inset: 6px 2px 0; z-index: -1;
+  transform: skewX(-14deg); background: transparent; transition: background 0.15s;
+}
+.tab { z-index: 0; }
+.tab:hover::before { background: var(--surface); }
+.tab.active { color: #fff; }
+.tab.active::before { background: var(--accent); }
+
+/* ---------- etichette di sezione: trattino rosso davanti ---------- */
+.section-label, .sub-label, .panel-head h2 {
+  font-style: italic; font-weight: 900; letter-spacing: 0.14em;
+}
+.section-label::before, .panel-head h2::before {
+  content: ""; display: inline-block; width: 14px; height: 3px; margin-right: 8px; vertical-align: middle;
+  background: var(--accent); transform: skewX(-20deg);
+}
+
+/* ---------- piste ---------- */
+.track-card { border-radius: var(--radius); background: var(--surface); border-left: 3px solid var(--line-2); }
+.track-card.active {
+  border-color: var(--line-2); border-left-color: var(--accent);
+  background: linear-gradient(90deg, var(--accent-soft), var(--surface) 75%);
+}
+.track-card .t-name { font-style: italic; }
+.len-bar i { background: linear-gradient(90deg, var(--accent), #fff); }
+.tr-arrow:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ---------- filtri ---------- */
+.seg, .seg.kind { border-radius: 4px; }
+.seg button, .seg.kind button { border-radius: 2px; font-style: italic; }
+.seg button.active, .seg.kind button.active { background: #fff; color: #0b0c10; box-shadow: none; }
+.seg button.active .dot { box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.15); }
+.seg.kind button[data-kind="quali"].active { background: #ff8a3d; color: #1a0b00; box-shadow: none; }
+.switch input:checked { background: var(--accent); }
+.switch input:checked::after { background: #fff; }
+
+/* ---------- hero pista: bandiera a scacchi più grande, numeri grandi ---------- */
+.hero {
+  border-radius: var(--radius); border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  background:
+    linear-gradient(100deg, var(--surface-2) 0%, var(--surface) 55%, rgba(232, 32, 42, 0.10) 100%);
+}
+.hero::after {
+  width: 320px; height: 320px; right: -90px; top: -110px; opacity: 0.06;
+  background: conic-gradient(#fff 0 25%, transparent 0 50%, #fff 0 75%, transparent 0) 0 0 / 40px 40px;
+}
+.hero h1 { font-style: italic; text-transform: uppercase; letter-spacing: 0.02em; }
+.stat .k { font-style: italic; }
+.stat .v { font-size: 28px; }
+
+/* ---------- pannelli ---------- */
+.panel, .dcard { border-radius: var(--radius); }
+.panel-head { background: linear-gradient(180deg, var(--surface-2), var(--surface)); }
+
+/* ---------- classifica come la torre dei tempi ---------- */
+.board th { font-style: italic; color: var(--muted); background: var(--bg-2); }
+.board tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.018); }
+.board tbody tr:hover { background: rgba(255, 255, 255, 0.045); }
+.board tbody tr.sel { background: var(--accent-soft); }
+.board tbody tr.sel td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
+
+.pos { width: 44px; }
+.board td.pos, .board .pos {
+  font-style: italic; font-weight: 900;
+}
+.board tbody tr td.pos.p1, .board tbody tr td.pos.p2, .board tbody tr td.pos.p3 {
+  color: #0b0c10;
+}
+.board td.pos.p1 { background: linear-gradient(90deg, var(--gold) 0 34px, transparent 34px); }
+.board td.pos.p2 { background: linear-gradient(90deg, var(--silver) 0 34px, transparent 34px); }
+.board td.pos.p3 { background: linear-gradient(90deg, var(--bronze) 0 34px, transparent 34px); }
+.board td.pos.p1, .board td.pos.p2, .board td.pos.p3 { padding-left: 12px; }
+
+.cls-bar { width: 4px; border-radius: 0; transform: skewX(-12deg); }
+.driver .nick { font-style: italic; font-weight: 900; text-transform: uppercase; letter-spacing: 0.02em; }
+.time { font-size: 16px; }
+
+/* badge e chip più squadrati */
+.badge { border-radius: 2px; }
+.chip, .mini, .xchip { border-radius: 4px; }
+.btn { border-radius: 4px; font-style: italic; text-transform: uppercase; letter-spacing: 0.08em; }
+.btn:not(.ghost):not(.danger) { background: var(--accent); color: #fff; }
+.btn:not(.ghost):not(.danger):hover { filter: brightness(1.1); }
+select, .reset input { border-radius: 4px; }
+
+/* dettaglio pilota */
+.d-head .nick { font-style: italic; text-transform: uppercase; }
+.mini .v.accent { color: #fff; }   /* in rosso sembrava un tempo "brutto" */
+.chart .pb-line { stroke: var(--accent); }
+.chart .pb-dot { fill: var(--accent); }
+.spinner { border-top-color: var(--accent); }
+
+/* piloti */
+.avatar { border-radius: 4px; background: var(--accent); color: #fff; font-style: italic; transform: skewX(-8deg); }
+.dcard { border-top: 3px solid var(--accent); }
+.dcard .name { font-style: italic; text-transform: uppercase; }
+
+/* confronto: la linea "mia" resta riconoscibile in rosso */
+.sw.me { background: var(--accent); }
+.pbtn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+a { color: #ff5a62; }
+.foot-link { color: var(--faint); }
+
 /* ---------- PDF / stampa (lista giri) ---------- */
 .print-only { display: none; }
 @media print {
   @page { size: A4; margin: 12mm; }
   :root {
     --bg: #fff; --bg-2: #f3f4f7; --surface: #fff; --surface-2: #f3f4f7; --line: #d7dae2; --line-2: #c3c8d3;
-    --text: #111; --muted: #4a5263; --faint: #7b8394; --purple: #7a2fd0; --green: #138a4a; --red: #c8283a;
+    --text: #111; --muted: #4a5263; --faint: #7b8394; --purple: #7a2fd0; --green: #138a4a; --red: #c8283a; --accent: #c8283a;
   }
   html, body { background: #fff !important; color: #111; font-size: 11px; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; box-shadow: none !important; }
