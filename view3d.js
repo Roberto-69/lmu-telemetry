@@ -597,7 +597,7 @@ export function create(canvas, cfg) {
       const pt = (i, s) => { const r = right(i); pos.push(P.x[i] + r[0] * s - cE, Y[i] + dy, -(P.z[i] + r[1] * s - cN)); };
       for (let i = 0; i < segs; i++) {
         const j = idx(i + 1);
-        const c = mode === "drv" ? base : mode === "tyr" ? TYR[d.lvl ? d.lvl[i] : 0] : PED[T.brk[i] > 0.05 ? 2 : T.thr[i] >= 0.95 ? 0 : 1];
+        const c = mode === "drv" ? base : mode === "tyr" ? TYR[d.lvl ? d.lvl[i] : 0] : mode === "bot" ? (d.bot && d.bot[i] ? TYR[d.bot[i]] : base) : PED[T.brk[i] > 0.05 ? 2 : T.thr[i] >= 0.95 ? 0 : 1];
         pt(i, -half); pt(i, half); pt(j, half); pt(i, -half); pt(j, half); pt(j, -half);
         for (let v = 0; v < 6; v++) col.push(c.r, c.g, c.b);
       }

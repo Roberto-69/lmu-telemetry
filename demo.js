@@ -343,7 +343,21 @@
       slip.ar[i] = 3.6 * g * g;
       slip.sf[i] = -0.07 * brk[i]; slip.sr[i] = thr[i] === 1 ? 0.05 : 0;
     }
-    return { slip, n, step: STEP, t, speed, thr, brk, steer, gear, x, z, y, wheel: 480, surf, lat: pl, edge };
+    // fondo e sconnessioni finti: buche in punti fissi della pista, larghe 3 m in un punto preciso della carreggiata
+    // (chi ci passa sopra le prende, chi sta 2 m più in là no); il carico aerodinamico abbassa l'auto in velocità
+    const holes = [];
+    for (let q = 0; q < 6; q++) holes.push({ i: Math.floor(tr() * n), off: (tr() - 0.5) * 10, mm: 3 + tr() * 9 });
+    const ride = { f: new Float32Array(n), r: new Float32Array(n), b: new Float32Array(n) };
+    for (let i = 0; i < n; i++) {
+      const aero = 32 * Math.min(1, (o[i] / 90) ** 2);
+      let hit = 0;
+      for (const hh of holes) if (Math.abs(i - hh.i) <= 1 && Math.abs(pl[i] - hh.off) < 1.5) hit = Math.max(hit, hh.mm);
+      if (surf[i]) hit = Math.max(hit, 5);
+      ride.f[i] = Math.max(0, Math.round(42 - aero - brk[i] * 8 - hit * 0.8));
+      ride.r[i] = Math.max(0, Math.round(48 - aero * 1.1 - hit * 0.6));
+      ride.b[i] = Math.round((hit + dr() * 0.8) * 10) / 10;
+    }
+    return { slip, ride, n, step: STEP, t, speed, thr, brk, steer, gear, x, z, y, wheel: 480, surf, lat: pl, edge };
   }
 
   window.LMU_DEMO = { generate, trace, setupInfo, setupFile };
