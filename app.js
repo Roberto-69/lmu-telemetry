@@ -1817,7 +1817,7 @@
     const f1Meta = meta("f1_25", "In arrivo");
     $app.innerHTML = `
       <section class="home">
-        <img src="icons/logo-firl-big.png" alt="FIRL Championship - Italian Racing League" class="home-logo" width="1400" height="373">
+        <img src="icons/logo-firl-big.png" alt="iRL Championship - Italian Racing League" class="home-logo" width="1400" height="373">
         <div class="home-sub">I tempi del gruppo</div>
         <div class="home-games">
           <a class="game-btn lmu" href="#lmu" aria-label="Le Mans Ultimate: ${esc(lmuMeta)}">
