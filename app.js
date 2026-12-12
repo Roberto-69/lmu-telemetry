@@ -1699,7 +1699,11 @@
         .filter((r) => !r.draft && !r.prerelease && /^tracker-v\d+\.\d+\.\d+$/.test(r.tag_name))
         .map((r) => {
           const exe = r.assets.find((a) => a.name === "iRL-Tracker.exe") || r.assets.find((a) => a.name === "LMU-Tracker.exe");
-          return exe && { v: r.tag_name.slice(9).split(".").map(Number), exe: exe.browser_download_url, size: exe.size, at: r.published_at, notes: r.body || "" };
+          // dalla 1.6.0 nella stessa Release ci sono anche gli altri due programmi
+          const others = [["iRL Dashboard", "iRL-Dashboard.exe"], ["iRL Ingegnere", "iRL-Ingegnere.exe"]]
+            .map(([name, file]) => ({ name, url: r.assets.find((a) => a.name === file)?.browser_download_url }))
+            .filter((o) => o.url);
+          return exe && { others, v: r.tag_name.slice(9).split(".").map(Number), exe: exe.browser_download_url, size: exe.size, at: r.published_at, notes: r.body || "" };
         })
         .filter(Boolean)
         .sort((a, b) => b.v[0] - a.v[0] || b.v[1] - a.v[1] || b.v[2] - a.v[2])
@@ -1731,14 +1735,14 @@
           <div class="trk-head"><h2>Versione ${t.v.join(".")}</h2><span class="badge ${i ? "" : "rec"}">${i ? "PRECEDENTE" : "NUOVA"}</span></div>
           <p>${new Date(t.at).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" })} · ${Math.round(t.size / 1048576)} MB</p>
           <p>${esc(t.notes)}</p>
-          <div class="rs-actions"><a class="btn${i ? " ghost" : ""}" href="${esc(t.exe)}">Scarica la ${t.v.join(".")}</a></div>
+          <div class="rs-actions"><a class="btn${i ? " ghost" : ""}" href="${esc(t.exe)}">Scarica la ${t.v.join(".")}</a>${t.others.map((o) => `<a class="btn ghost" href="${esc(o.url)}">${o.name}</a>`).join("")}</div>
         </div>
       </div>`;
     $app.innerHTML = head + `<div class="trk-list">${list.map(card).join("")}</div>
       <div class="panel reset trk-help">
         <div class="reset-body">
           <h2>Di solito non serve scaricare niente</h2>
-          <p>Il tracker si aggiorna da solo, a gioco chiuso. Per averla subito, anche col gioco aperto: clic destro sull'icona e <b>Aggiorna ora</b> (nella 1.5.1 e nelle precedenti la voce si chiama "Cerca aggiornamenti" e aspetta che chiudi il gioco).</p>
+          <p>Il tracker si aggiorna da solo, a gioco chiuso, e dalla 1.6.0 aggiorna anche iRL Dashboard e iRL Ingegnere se li hai. Per averla subito, anche col gioco aperto: clic destro sull'icona e <b>Aggiorna ora</b> (nella 1.5.1 e nelle precedenti la voce si chiama "Cerca aggiornamenti" e aspetta che chiudi il gioco).</p>
           <h2>Se la versione nuova ti dà problemi</h2>
           <ol>
             <li>Clic destro sull'icona del tracker vicino all'orologio e metti la spunta a <b>Non aggiornare in automatico</b>.</li>
