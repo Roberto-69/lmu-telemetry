@@ -1738,7 +1738,7 @@
       <div class="panel reset trk-help">
         <div class="reset-body">
           <h2>Di solito non serve scaricare niente</h2>
-          <p>Il tracker si aggiorna da solo, a gioco chiuso.</p>
+          <p>Il tracker si aggiorna da solo, a gioco chiuso. Per averla subito, anche col gioco aperto: clic destro sull'icona e <b>Aggiorna ora</b> (nella 1.5.1 e nelle precedenti la voce si chiama "Cerca aggiornamenti" e aspetta che chiudi il gioco).</p>
           <h2>Se la versione nuova ti dà problemi</h2>
           <ol>
             <li>Clic destro sull'icona del tracker vicino all'orologio e metti la spunta a <b>Non aggiornare in automatico</b>.</li>

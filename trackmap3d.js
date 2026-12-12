@@ -26,7 +26,7 @@ export function create(canvas, cfg) {
   const S = Math.max(50, x1 - x0, z1 - z0); // lato più lungo in metri
   const drop = yMax - yMin; // dislivello
   const RW = Math.max(8, S / 90); // larghezza del nastro: si deve vedere anche con la pista intera
-  const LIFT = S * 0.012; // il punto più basso sta poco sopra il piano, così la tenda c'è sempre
+  const LIFT = S * 0.012; // a ×1 il punto più basso sta poco sopra il piano, così la tenda c'è sempre
   // esagerazione automatica: il dislivello disegnato vale circa il 6% del lato della pista (tra ×1 e ×5)
   const EXS = [1, 2, 3, 5];
   const auto = drop > 0.5 ? EXS.reduce((b, e) => (Math.abs(Math.log((drop * e) / (S * 0.06))) < Math.abs(Math.log((drop * b) / (S * 0.06))) ? e : b), 1) : 1;
@@ -41,7 +41,7 @@ export function create(canvas, cfg) {
     const de = X[b] - X[a], dn = Z[b] - Z[a], L = Math.hypot(de, dn) || 1;
     fe[i] = de / L; fn[i] = dn / L;
   }
-  const H = (i) => LIFT + (Y ? (Y[i] - yMin) * ex : 0);
+  const H = (i) => (LIFT + (Y ? Y[i] - yMin : 0)) * ex; // sale tutta la pista in proporzione, anche il punto più basso
   // punto a distanza o (positiva = destra) dalla linea, all'altezza h
   const P = (i, o, h, out) => { out.push(X[i] + fn[i] * o - cE, h, -(Z[i] - fe[i] * o - cN)); };
 
@@ -278,7 +278,7 @@ export function create(canvas, cfg) {
     }
 
     // camera: alla distanza che fa entrare tutta la pista nel riquadro da questo angolo, poi lo zoom
-    target.y = LIFT + (drop * ex) / 2;
+    target.y = ((LIFT + drop) * auto) / 2; // fermo quando cambia l'esagerazione: il piano resta lì e si vede salire la pista
     const fk = `${yaw},${pitch},${camera.aspect},${ex}`;
     if (fitKey !== fk) { fitD = fit(); fitKey = fk; }
     put(fitD * zoom);
