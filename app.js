@@ -1857,7 +1857,7 @@
             <span class="g-foot"><span class="g-meta">${esc(f1Meta)}</span><span class="g-go">Entra →</span></span>
           </a>
         </div>
-        <p class="home-legal">FIRL Championship è un progetto amatoriale, gratuito e senza scopo di lucro, non ufficiale.
+        <p class="home-legal">iRL Championship è un progetto amatoriale, gratuito e senza scopo di lucro, non ufficiale.
           Non è affiliato, collegato, sponsorizzato né approvato da Motorsport Games, Studio 397, Electronic Arts,
           Codemasters, Formula One Licensing B.V., Automobile Club de l'Ouest (ACO) o FIA WEC.
           Le Mans Ultimate, EA SPORTS F1 25, F1, Le Mans e tutti i marchi, nomi e loghi collegati appartengono ai
