@@ -1787,7 +1787,7 @@
     if (isF1()) {
       $app.innerHTML = `
       <div class="empty">
-        <img src="icons/logo-f1-25.png" alt="F1 25" width="240" style="max-width:60%;height:auto;opacity:.9">
+        <img src="icons/icon-192.png" alt="" width="64" height="64" style="border-radius:16px;opacity:.9">
         <h2>Nessun giro di F1 ancora</h2>
         <p>Qui arriveranno classifiche, telemetria e batteria dei giri di F1 25 (stagione 2026), mandati da <b>LMU Tracker</b>.</p>
         <button class="btn" id="goDemo">Guarda la demo</button>
@@ -1821,14 +1821,20 @@
         <div class="home-sub">I tempi del gruppo</div>
         <div class="home-games">
           <a class="game-btn lmu" href="#lmu">
-            <img class="g-logo" src="icons/logo-lmu.png" alt="Le Mans Ultimate" width="526" height="119">
+            <span class="g-name">Le Mans Ultimate</span>
             <span class="g-meta">${esc(lmuMeta)}</span>
           </a>
           <a class="game-btn f1" href="#f1">
-            <img class="g-logo" src="icons/logo-f1-25.png" alt="EA Sports F1 25 · 2026 Season Pack" width="600" height="188">
+            <span class="g-name">F1 25</span>
             <span class="g-meta">${esc(f1Meta)}</span>
           </a>
         </div>
+        <p class="home-legal">FIRL Championship è un progetto amatoriale, gratuito e senza scopo di lucro, non ufficiale.
+          Non è affiliato, collegato, sponsorizzato né approvato da Motorsport Games, Studio 397, Electronic Arts,
+          Codemasters, Formula One Licensing B.V., Automobile Club de l'Ouest (ACO) o FIA WEC.
+          Le Mans Ultimate, EA SPORTS F1 25, F1, Le Mans e tutti i marchi, nomi e loghi collegati appartengono ai
+          rispettivi proprietari e sono citati solo per indicare il gioco a cui si riferiscono i tempi.
+          <a href="licenze.html" class="foot-link">Dettagli</a></p>
       </section>`;
   }
 
