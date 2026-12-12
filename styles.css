@@ -633,6 +633,15 @@ html.cmp-full { overflow: hidden; }
 .rs-msg { font-size: 13px; min-height: 18px; }
 .rs-msg.bad { color: var(--red); }
 .rs-msg.good { color: var(--muted); }
+/* pagina del tracker: versione nuova e precedente */
+.trk-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; margin-bottom: 16px; }
+.trk-list .panel { margin: 0; max-width: none; }
+.trk-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.trk h2, .trk-help h2 { margin: 0; font-size: 18px; }
+.trk .reset-body { height: 100%; grid-template-rows: auto auto 1fr auto; }
+.trk-help { max-width: none; }
+.trk-help ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--muted); }
+.trk-help ol b { color: var(--text); }
 .rs-confirm { display: grid; gap: 14px; }
 .rs-confirm h2 { margin: 0; font-size: 20px; }
 

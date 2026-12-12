@@ -2,7 +2,7 @@
  * Dati: viste Supabase v_pb (giri migliori), v_pb_archive, v_laps, tabella lap_traces (telemetria),
  * funzione reset_leaderboards (con PIN). Solo lettura con chiave publishable, tranne il reset.
  * Se il database non è ancora aggiornato (002_telemetria_reset.sql) usa le viste di prima, senza telemetria.
- * Pagine: #giri/<chiave> lista giri, #confronto/<chiave>[/<chiave>] telemetria, #reset, #pulizia (spazio e pulizia giri),
+ * Pagine: #giri/<chiave> lista giri, #confronto/<chiave>[/<chiave>] telemetria, #reset, #pulizia (spazio e pulizia giri), #tracker (programma da scaricare),
  * #cancella/<id giro> cancella un tempo (con il PIN del reset).
  * Demo: ?demo=1 oppure pulsante, con dati generati da demo.js.
  */
@@ -1211,7 +1211,7 @@
     const f1 = parts[0] === "f1";
     if (f1) parts = parts.slice(1);
     const [type, a, b, ...more] = parts;
-    state.view = ["giri", "confronto", "reset", "cancella", "pulizia"].includes(type) ? { type, key: a || null, ref: b || null, more: more.filter(Boolean) } : null;
+    state.view = ["giri", "confronto", "reset", "cancella", "pulizia", "tracker"].includes(type) ? { type, key: a || null, ref: b || null, more: more.filter(Boolean) } : null;
     // sezioni: senza hash la home (logo e scelta del gioco), #f1 il gioco F1, tutto il resto è LMU
     state.section = f1 ? "f1" : state.view || type === "lmu" ? "lmu" : "home";
     if (state.section !== "home") useGame(f1 ? "f1_25" : "lmu");
@@ -1687,22 +1687,68 @@
     if (state.view?.type === "pulizia") renderPurge();
   }
 
-  // Ultima versione del tracker: le Release "tracker-vX.Y.Z" del repository pubblico (vedi lmu_tracker/updater.py)
+  // Versioni del tracker: le Release "tracker-vX.Y.Z" del repository pubblico (vedi irl_tracker/updater.py).
+  // Sul sito sempre due: la più nuova e la precedente. Una Release segnata "pre-release" su GitHub è ritirata:
+  // non compare qui e i tracker non la installano
+  const RELEASES_PAGE = "https://github.com/Roberto-69/lmu-telemetry/releases";
   async function loadTrackerVersion() {
     try {
       const res = await fetch("https://api.github.com/repos/Roberto-69/lmu-telemetry/releases?per_page=30");
-      if (!res.ok) return;
-      const vers = (await res.json())
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      state.trackers = (await res.json())
         .filter((r) => !r.draft && !r.prerelease && /^tracker-v\d+\.\d+\.\d+$/.test(r.tag_name))
-        .map((r) => ({ url: r.html_url, v: r.tag_name.slice(9).split(".").map(Number) }))
-        .sort((a, b) => b.v[0] - a.v[0] || b.v[1] - a.v[1] || b.v[2] - a.v[2]);
-      if (!vers.length) return;
-      $trkVer.textContent = "Tracker " + vers[0].v.join(".");
-      $trkVer.href = vers[0].url;
-      $trkVer.hidden = false;
+        .map((r) => {
+          const exe = r.assets.find((a) => a.name === "iRL-Tracker.exe") || r.assets.find((a) => a.name === "LMU-Tracker.exe");
+          return exe && { v: r.tag_name.slice(9).split(".").map(Number), exe: exe.browser_download_url, size: exe.size, at: r.published_at, notes: r.body || "" };
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.v[0] - a.v[0] || b.v[1] - a.v[1] || b.v[2] - a.v[2])
+        .slice(0, 2);
+      if (state.trackers.length) {
+        $trkVer.textContent = "Tracker " + state.trackers[0].v.join(".");
+        $trkVer.hidden = false;
+      }
     } catch {
-      /* senza GitHub il contatore resta nascosto */
+      state.trackers = []; // senza GitHub la versione in alto resta nascosta
     }
+    if (state.view?.type === "tracker") renderTracker();
+  }
+
+  function renderTracker() {
+    const head = viewHead("iRL Tracker", "Il programma che manda i giri: la versione nuova e quella precedente");
+    const list = state.trackers;
+    if (!list) {
+      $app.innerHTML = head + `<div class="loading"><div class="spinner"></div>Cerco le versioni…</div>`;
+      return;
+    }
+    if (!list.length) {
+      $app.innerHTML = head + `<div class="empty" style="padding:40px"><p>Non riesco a leggere le versioni adesso. <a class="foot-link" href="${RELEASES_PAGE}" target="_blank" rel="noopener">Aprile su GitHub</a>.</p></div>`;
+      return;
+    }
+    const card = (t, i) => `
+      <div class="panel reset trk">
+        <div class="reset-body">
+          <div class="trk-head"><h2>Versione ${t.v.join(".")}</h2><span class="badge ${i ? "" : "rec"}">${i ? "PRECEDENTE" : "NUOVA"}</span></div>
+          <p>${new Date(t.at).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" })} · ${Math.round(t.size / 1048576)} MB</p>
+          <p>${esc(t.notes)}</p>
+          <div class="rs-actions"><a class="btn${i ? " ghost" : ""}" href="${esc(t.exe)}">Scarica la ${t.v.join(".")}</a></div>
+        </div>
+      </div>`;
+    $app.innerHTML = head + `<div class="trk-list">${list.map(card).join("")}</div>
+      <div class="panel reset trk-help">
+        <div class="reset-body">
+          <h2>Di solito non serve scaricare niente</h2>
+          <p>Il tracker si aggiorna da solo, a gioco chiuso.</p>
+          <h2>Se la versione nuova ti dà problemi</h2>
+          <ol>
+            <li>Clic destro sull'icona del tracker vicino all'orologio e metti la spunta a <b>Non aggiornare in automatico</b>.</li>
+            <li>Dallo stesso menu scegli <b>Esci</b>.</li>
+            <li>Scarica qui la versione precedente e mettila al posto di quella che avevi, con lo stesso nome (<b>iRL-Tracker.exe</b>).</li>
+            <li>Aprila: login e giri restano. Se Windows avvisa, <b>Ulteriori informazioni</b> e poi <b>Esegui comunque</b>.</li>
+          </ol>
+          <p>Quando il problema è risolto togli la spunta: si aggiorna da solo.</p>
+        </div>
+      </div>`;
   }
 
   function renderPurge() {
@@ -1877,6 +1923,7 @@
     $brandGame.textContent = GAME_NAME[state.game].toUpperCase();
     $footGame.textContent = GAME_NAME[state.game];
     $footReset.href = H("reset");
+    if (state.view?.type === "tracker") return renderTracker(); // non servono i tempi
     if (state.needLoad) { state.needLoad = false; state.data = null; load(); }
     if (!state.data) {
       $app.innerHTML = `<div class="loading"><div class="spinner"></div>Carico i tempi…</div>`;
