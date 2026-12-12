@@ -703,6 +703,9 @@ body {
 .brand-name b { color: var(--accent); }
 .brand-sub { letter-spacing: 0.18em; }
 .brand > div { padding-left: 14px; border-left: 2px solid var(--line-2); }
+.brand-game { font-weight: 600; color: var(--muted); }   /* sezione del gioco: "iRL TELEMETRY · F1 25" */
+.brand-game::before { content: " · "; }
+.brand-game[hidden] { display: none; }
 
 .usage, .trkver, .status { border-radius: 4px; }
 .icon-btn { border-radius: 4px; }

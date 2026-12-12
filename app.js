@@ -1869,9 +1869,13 @@
   function render() {
     document.body.dataset.section = state.section;
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", !state.view && t.dataset.tab === state.tab));
+    // nome del prodotto sempre "iRL Telemetry"; il gioco è solo la sezione ("iRL TELEMETRY · F1 25")
+    const $brandGame = document.querySelector(".brand-game");
+    $brandGame.hidden = state.section === "home";
+    document.title = state.section === "home" ? "iRL Telemetry" : `iRL Telemetry · ${GAME_NAME[state.game]}`;
     if (state.section === "home") return renderHome();
+    $brandGame.textContent = GAME_NAME[state.game].toUpperCase();
     $footGame.textContent = GAME_NAME[state.game];
-    document.querySelector(".brand-name").innerHTML = isF1() ? "F1 <b>TELEMETRY</b>" : "LMU <b>TELEMETRY</b>";
     $footReset.href = H("reset");
     if (state.needLoad) { state.needLoad = false; state.data = null; load(); }
     if (!state.data) {

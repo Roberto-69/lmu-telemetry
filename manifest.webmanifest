@@ -1,7 +1,7 @@
 {
-  "name": "LMU Telemetry",
-  "short_name": "LMU Tempi",
-  "description": "Classifiche e tempi del gruppo su Le Mans Ultimate",
+  "name": "iRL Telemetry",
+  "short_name": "iRL Telemetry",
+  "description": "Classifiche e tempi del gruppo iRL (Le Mans Ultimate, F1 25)",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
