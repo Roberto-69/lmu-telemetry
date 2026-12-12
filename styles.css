@@ -829,25 +829,48 @@ body[data-section="home"] .topbar { justify-content: flex-end; }
 .home { display: grid; justify-items: center; gap: 14px; padding: clamp(24px, 8vh, 90px) 0 30px; text-align: center; }
 .home-logo { width: min(88vw, 620px); height: auto; display: block; filter: drop-shadow(0 10px 40px rgba(232, 32, 42, 0.25)); }
 .home-sub { color: var(--muted); font-size: 14px; font-weight: 700; font-style: italic; letter-spacing: 0.3em; text-transform: uppercase; }
-.home-games { display: grid; grid-template-columns: repeat(2, minmax(0, 300px)); gap: 18px; margin-top: clamp(20px, 6vh, 60px); width: 100%; justify-content: center; }
+.home-games { display: grid; grid-template-columns: repeat(2, minmax(0, 380px)); gap: 20px; margin-top: clamp(20px, 6vh, 60px); width: 100%; justify-content: center; }
+/* bottoni dei giochi: grafica originale in SVG, nomi in testo (niente loghi ufficiali) */
 .game-btn {
-  position: relative; overflow: hidden; display: grid; gap: 4px; justify-items: start; text-align: left;
-  padding: 22px 24px 20px; border-radius: var(--radius); text-decoration: none; color: var(--text);
-  background: linear-gradient(120deg, var(--surface-2), var(--surface)); border: 1px solid var(--line-2);
-  border-left: 5px solid var(--accent); transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+  position: relative; overflow: hidden; isolation: isolate; display: flex; flex-direction: column; justify-content: flex-end;
+  min-height: 210px; padding: 20px 22px 18px 26px; border-radius: var(--radius); text-decoration: none; color: var(--text); text-align: left;
+  background: var(--surface); border: 1px solid var(--line-2);
+  transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
 }
-.game-btn::after {
-  content: ""; position: absolute; right: -30px; top: -30px; width: 130px; height: 130px; opacity: 0.07;
-  background: conic-gradient(#fff 0 25%, transparent 0 50%, #fff 0 75%, transparent 0) 0 0 / 26px 26px; transform: rotate(12deg);
+.g-art { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2; transition: transform 0.5s ease; }
+.game-btn::before { /* velo scuro a sinistra per leggere il testo */
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(90deg, rgba(6, 8, 12, 0.92) 0%, rgba(6, 8, 12, 0.7) 45%, rgba(6, 8, 12, 0) 85%);
 }
-.game-btn:hover, .game-btn:focus-visible { transform: translateY(-3px); border-color: var(--accent); box-shadow: 0 12px 30px rgba(232, 32, 42, 0.2); outline: none; }
-/* nome del gioco in testo (niente loghi ufficiali) */
-.g-name { display: block; font-size: clamp(22px, 2.6vw, 28px); font-weight: 900; font-style: italic; letter-spacing: 0.02em; text-transform: uppercase; line-height: 1.1; margin-bottom: 8px; }
-.home-legal { max-width: 640px; margin: clamp(20px, 5vh, 44px) auto 0; color: var(--faint); font-size: 11.5px; line-height: 1.55; }
+.game-btn:hover, .game-btn:focus-visible { transform: translateY(-4px); border-color: var(--accent); box-shadow: 0 16px 40px rgba(232, 32, 42, 0.25); outline: none; }
+.game-btn:hover .g-art, .game-btn:focus-visible .g-art { transform: scale(1.05); }
+.g-tag { font-size: 11px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.g-name { display: block; font-size: clamp(26px, 3vw, 34px); font-weight: 900; font-style: italic; letter-spacing: 0.01em; text-transform: uppercase; line-height: 0.98; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6); }
+.g-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .g-meta { color: var(--muted); font-size: 13px; }
 .game-btn.f1 .g-meta { color: var(--accent); font-weight: 700; }
-@media (max-width: 560px) {
-  .home-games { grid-template-columns: minmax(0, 1fr); max-width: 340px; }
+.g-go { font-size: 12px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text); opacity: 0.6; transition: opacity 0.2s, transform 0.2s; }
+.game-btn:hover .g-go { opacity: 1; transform: translateX(4px); }
+/* LMU: tre barre con i colori di categoria sul bordo sinistro */
+.g-classes { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; display: flex; flex-direction: column; }
+.g-classes i { flex: 1; }
+.g-classes .hy { background: var(--hy); } .g-classes .p2 { background: var(--p2); } .g-classes .gt { background: var(--gt); }
+/* F1: bordo a cordolo rosso/bianco */
+.game-btn.f1::after {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px;
+  background: repeating-linear-gradient(180deg, #e8202a 0 12px, #f2f2f2 12px 24px);
+}
+/* scie dei fari che scorrono al passaggio del mouse */
+.ga-streak { stroke-dasharray: 60 30; }
+.game-btn:hover .ga-streak { animation: gaRun 0.9s linear infinite; }
+.game-btn:hover .ga-streak.s2 { animation-duration: 1.3s; }
+.game-btn:hover .ga-line { animation: gaRun 1.2s linear infinite; }
+@keyframes gaRun { to { stroke-dashoffset: -90; } }
+@media (prefers-reduced-motion: reduce) { .game-btn:hover .ga-streak, .game-btn:hover .ga-line { animation: none; } .g-art { transition: none; } }
+.home-legal { max-width: 640px; margin: clamp(20px, 5vh, 44px) auto 0; color: var(--faint); font-size: 11.5px; line-height: 1.55; }
+@media (max-width: 640px) {
+  .home-games { grid-template-columns: minmax(0, 1fr); max-width: 380px; }
+  .game-btn { min-height: 180px; }
 }
 
 /* ---------- PDF / stampa (lista giri) ---------- */

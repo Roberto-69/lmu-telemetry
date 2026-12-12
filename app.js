@@ -1820,13 +1820,41 @@
         <img src="icons/logo-firl-big.png" alt="FIRL Championship - Italian Racing League" class="home-logo" width="1400" height="373">
         <div class="home-sub">I tempi del gruppo</div>
         <div class="home-games">
-          <a class="game-btn lmu" href="#lmu">
-            <span class="g-name">Le Mans Ultimate</span>
-            <span class="g-meta">${esc(lmuMeta)}</span>
+          <a class="game-btn lmu" href="#lmu" aria-label="Le Mans Ultimate: ${esc(lmuMeta)}">
+            <svg class="g-art" viewBox="0 0 400 220" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+              <defs>
+                <linearGradient id="gaNight" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d1a33"/><stop offset="1" stop-color="#05070c"/></linearGradient>
+                <linearGradient id="gaBeam" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".9"/></linearGradient>
+              </defs>
+              <rect width="400" height="220" fill="url(#gaNight)"/>
+              <path d="M150 220 C 250 170, 300 110, 420 95 L 420 140 C 320 150, 280 190, 230 220 Z" fill="#141b29"/>
+              <path class="ga-streak" d="M170 214 C 260 168, 310 120, 420 106" stroke="url(#gaBeam)" stroke-width="3" fill="none"/>
+              <path class="ga-streak s2" d="M205 218 C 285 178, 320 136, 420 124" stroke="#ff3b30" stroke-opacity=".8" stroke-width="2.5" fill="none"/>
+              <path class="ga-streak s3" d="M190 216 C 275 172, 315 128, 420 115" stroke="url(#gaBeam)" stroke-opacity=".5" stroke-width="1.5" fill="none"/>
+              <g class="ga-stars" fill="#fff"><circle cx="250" cy="30" r="1"/><circle cx="330" cy="18" r="1.2"/><circle cx="380" cy="48" r=".8"/><circle cx="290" cy="60" r=".7"/><circle cx="360" cy="80" r=".9"/></g>
+            </svg>
+            <span class="g-classes" aria-hidden="true"><i class="hy"></i><i class="p2"></i><i class="gt"></i></span>
+            <span class="g-tag">Endurance · multiclasse</span>
+            <span class="g-name">Le Mans<br>Ultimate</span>
+            <span class="g-foot"><span class="g-meta">${esc(lmuMeta)}</span><span class="g-go">Entra →</span></span>
           </a>
-          <a class="game-btn f1" href="#f1">
+          <a class="game-btn f1" href="#f1" aria-label="F1 25: ${esc(f1Meta)}">
+            <svg class="g-art" viewBox="0 0 400 220" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+              <defs>
+                <linearGradient id="gaDay" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1a1d26"/><stop offset="1" stop-color="#2a0d10"/></linearGradient>
+                <pattern id="gaKerb" width="28" height="14" patternUnits="userSpaceOnUse" patternTransform="skewX(-25)"><rect width="14" height="14" fill="#e8202a"/><rect x="14" width="14" height="14" fill="#f2f2f2"/></pattern>
+              </defs>
+              <rect width="400" height="220" fill="url(#gaDay)"/>
+              <path d="M140 220 Q 300 200 420 60 L 420 220 Z" fill="#11141b"/>
+              <path d="M140 220 Q 300 200 420 60" stroke="url(#gaKerb)" stroke-width="12" fill="none"/>
+              <path class="ga-line" d="M210 220 Q 330 180 420 92" stroke="#fff" stroke-opacity=".35" stroke-width="1.5" stroke-dasharray="6 8" fill="none"/>
+              <g class="ga-tyres" fill="none" stroke-width="5">
+                <circle cx="262" cy="40" r="15" stroke="#e8202a"/><circle cx="300" cy="40" r="15" stroke="#ffd100"/><circle cx="338" cy="40" r="15" stroke="#f2f2f2"/>
+              </g>
+            </svg>
+            <span class="g-tag">Monoposto · stagione 2026</span>
             <span class="g-name">F1 25</span>
-            <span class="g-meta">${esc(f1Meta)}</span>
+            <span class="g-foot"><span class="g-meta">${esc(f1Meta)}</span><span class="g-go">Entra →</span></span>
           </a>
         </div>
         <p class="home-legal">FIRL Championship è un progetto amatoriale, gratuito e senza scopo di lucro, non ufficiale.
