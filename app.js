@@ -1,4 +1,4 @@
-/* LMU Telemetry - app classifiche
+/* iRL Telemetry - app classifiche
  * Dati: viste Supabase v_pb (giri migliori), v_pb_archive, v_laps, tabella lap_traces (telemetria),
  * funzione reset_leaderboards (con PIN). Solo lettura con chiave publishable, tranne il reset.
  * Se il database non è ancora aggiornato (002_telemetria_reset.sql) usa le viste di prima, senza telemetria.
@@ -1358,7 +1358,7 @@
     document.getElementById("lapsPdf").addEventListener("click", () => {
       const title = document.title;
       const day = new Date().toLocaleDateString("sv-SE");
-      document.title = `${isF1() ? "F1" : "LMU"} giri - ${r.nick} - ${r.track} - ${r.car} - ${day}`.replace(/[\\/:*?"<>|]/g, "");
+      document.title = `iRL ${isF1() ? "F1 " : ""}giri - ${r.nick} - ${r.track} - ${r.car} - ${day}`.replace(/[\\/:*?"<>|]/g, "");
       const restore = () => { document.title = title; window.removeEventListener("afterprint", restore); };
       window.addEventListener("afterprint", restore);
       window.print();
@@ -1521,9 +1521,9 @@
 
   function renderReset() {
     const d = state.data;
-    const head = viewHead("Reset classifiche", "Quando un aggiornamento di LMU cambia la fisica o il BoP");
+    const head = viewHead("Reset classifiche", "Quando un aggiornamento del gioco cambia la fisica o il BoP");
     if (isF1()) {
-      $app.innerHTML = viewHead("Reset classifiche F1") + `<div class="empty" style="padding:40px"><p>Il reset delle classifiche della F1 non c'è ancora: per ora si possono resettare solo quelle di LMU.</p></div>`;
+      $app.innerHTML = viewHead("Reset classifiche F1") + `<div class="empty" style="padding:40px"><p>Il reset delle classifiche della F1 non c'è ancora: per ora si possono resettare solo quelle di Le Mans Ultimate.</p></div>`;
       return;
     }
     if (state.mode === "demo" || d.legacy) {
@@ -1789,7 +1789,7 @@
       <div class="empty">
         <img src="icons/icon-192.png" alt="" width="64" height="64" style="border-radius:16px;opacity:.9">
         <h2>Nessun giro di F1 ancora</h2>
-        <p>Qui arriveranno classifiche, telemetria e batteria dei giri di F1 25 (stagione 2026), mandati da <b>LMU Tracker</b>.</p>
+        <p>Qui arriveranno classifiche, telemetria e batteria dei giri di F1 25 (stagione 2026), mandati da <b>iRL Tracker</b>.</p>
         <button class="btn" id="goDemo">Guarda la demo</button>
       </div>`;
       document.getElementById("goDemo").addEventListener("click", () => setMode("demo"));
@@ -1799,7 +1799,7 @@
       <div class="empty">
         <img src="icons/icon-192.png" alt="" width="64" height="64" style="border-radius:16px;opacity:.9">
         <h2>Nessun giro ancora</h2>
-        <p>Avvia <b>LMU-Tracker</b>, scendi in pista e fai qualche giro: i tempi compariranno qui da soli.</p>
+        <p>Avvia <b>iRL-Tracker</b>, scendi in pista e fai qualche giro: i tempi compariranno qui da soli.</p>
         <button class="btn" id="goDemo">Guarda la demo</button>
       </div>`;
     document.getElementById("goDemo").addEventListener("click", () => setMode("demo"));

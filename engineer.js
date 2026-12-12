@@ -1,4 +1,4 @@
-/* LMU Telemetry - modalità ingegnere della traiettoria 2D/3D.
+/* iRL Telemetry - modalità ingegnere della traiettoria 2D/3D.
  * Accompagna il pilota curva per curva: fa vedere la curva, si ferma, torna indietro al rallentatore fino al punto
  * dell'errore, lo spiega e chiede se procedere o se servono altre spiegazioni.
  * I conti (chi perde, perché, gomme) arrivano già fatti da compare.js: qui c'è solo il racconto e la regia.
@@ -41,7 +41,7 @@
     "Troppo ingresso": ["Entrare più forte allunga la curva: l'auto resta girata più a lungo, il volante è ancora storto quando vorresti accelerare e perdi sul rettilineo.",
       "Togli 2-3 km/h in ingresso, punta un apice un po' più tardi e cerca di dare gas pieno 10 m prima. Se l'uscita migliora, tieni quella linea."],
     "Sovrasterzo": ["Il posteriore scivola quando perde peso: succede se lasci il freno di colpo, se scali troppo presto o se dai gas a volante girato.",
-      "Scala una marcia più tardi e muovi i pedali più piano per due giri. Se scivola ancora, può essere l'assetto: senti i consigli di LMU Coach."],
+      "Scala una marcia più tardi e muovi i pedali più piano per due giri. Se scivola ancora, può essere l'assetto: senti i consigli di iRL Setup."],
     "Bloccaggio": ["Quando la velocità scende il carico aerodinamico sparisce e la gomma tiene meno: lo stesso pedale che prima andava bene adesso blocca la ruota.",
       "Premi forte subito e poi alleggerisci di continuo fino all'inserimento. Se blocca sempre lo stesso asse, sposta un po' la ripartizione di frenata."],
     "Pattinamento": ["La gomma che pattina si scalda in superficie e spinge meno: senti il motore salire ma l'auto non accelera.",

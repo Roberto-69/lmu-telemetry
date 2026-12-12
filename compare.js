@@ -1,4 +1,4 @@
-/* LMU Telemetry - confronto della telemetria tra due giri migliori.
+/* iRL Telemetry - confronto della telemetria tra due giri migliori.
  * decode(): legge il formato 1 scritto dal tracker (vedi lmu_tracker/trace.py).
  * render(): mappa con microsettori, distacco lungo il giro, velocità, gas, freno, sterzo.
  */
@@ -435,7 +435,7 @@
 
   // colori dei piloti aggiunti oltre a te (giallo) e al riferimento (viola)
   const XC = ["#22d3ee", "#ff8a3d", "#ff6fb5", "#a3e635"];
-  // fondo e sconnessioni: sotto BOTTOM_MM di altezza da terra il fondo tocca (come LMU Coach); BUMP_MM = colpo della
+  // fondo e sconnessioni: sotto BOTTOM_MM di altezza da terra il fondo tocca (come iRL Setup); BUMP_MM = colpo della
   // sospensione da segnare (da verificare in pista con i primi giri veri)
   const BOTTOM_MM = 3, BUMP_MM = 4;
   // livello di ogni punto: 2 il fondo tocca, 1 sconnessione forte, 0 niente (o dato mancante).
