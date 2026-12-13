@@ -451,7 +451,11 @@
   /** me, ref: { trace, nick, lap } ; el: contenitore
    *  opts.extra: altri piloti [{ trace, nick, lap, key }], confrontati anche loro col riferimento
    *  opts.onPickOther(key) cambia il riferimento, opts.onSetExtra(keys) cambia gli altri piloti */
+  // opts.solo: un giro da solo, senza riferimento. ref è il giro stesso (così i conti restano gli stessi) ma non si
+  // disegna; microsettori e mappa si confrontano con i migliori del gruppo (opts.group).
   function render(el, me, ref, opts = {}) {
+    const solo = !!opts.solo;
+    if (solo) ref = me;
     const A = me.trace, B = ref.trace;
     if (el._cmpDispose) { el._cmpDispose(); el._cmpDispose = null; } // vista 3D del disegno precedente
     document.documentElement.classList.remove("cmp-full");
@@ -460,7 +464,7 @@
     // tutti i piloti mostrati: tu, il riferimento, gli altri. Il distacco di ognuno è rispetto al riferimento
     const DR = [
       { T: A, nick: me.nick, c: "var(--accent)", lap: me.lap },
-      { T: B, nick: ref.nick, c: "var(--purple)", lap: ref.lap },
+      ...(solo ? [] : [{ T: B, nick: ref.nick, c: "var(--purple)", lap: ref.lap }]),
       ...extra.map((e, j) => ({ T: e.trace, nick: e.nick, c: XC[j % XC.length], lap: e.lap, key: e.key })),
     ];
     const XD = DR.slice(2);
@@ -470,7 +474,7 @@
     DR.forEach((d) => (d.P = closeLap(d.T, n)));
     // slittamento delle gomme: il modello dello sterzo si fa con tutti i giri della stessa auto, anche quelli del gruppo
     {
-      const shown = [me, ref, ...extra];
+      const shown = solo ? [me] : [me, ref, ...extra];
       const all = [...shown.map((e, j) => ({ T: DR[j].T, car: e.car, cls: e.cls })), ...(opts.group || []).map((g) => ({ T: g.trace, car: g.car, cls: g.cls }))];
       all.forEach((o) => (o.I = pathInfo(o.T)));
       DR.forEach((d, j) => {
@@ -482,7 +486,7 @@
     }
     DR.forEach((d) => (d.bot = bottomLevels(d.T)));
     const hasRide = DR.some((d) => d.bot);
-    const PA = DR[0].P, PB = DR[1].P;
+    const PA = DR[0].P, PB = DR[solo ? 0 : 1].P;
     const MID = closeLap({ x: Float64Array.from({ length: n }, (_, i) => (A.x[i] + B.x[i]) / 2), z: Float64Array.from({ length: n }, (_, i) => (A.z[i] + B.z[i]) / 2) }, n);
     const loop = MID.closed && DR.every((d) => d.P.closed);
     // durata del giro per la riproduzione: il tempo ufficiale copre anche i metri tra l'ultimo punto e il traguardo
@@ -500,7 +504,7 @@
     // migliori del gruppo: per ogni microsettore il più veloce tra tutti i giri con la telemetria (stessa classe).
     // Giro ideale = riferimento + quanto si guadagna in ogni microsettore prendendo il migliore.
     const pool = [
-      { T: A, nick: me.nick }, { T: B, nick: ref.nick },
+      { T: A, nick: me.nick }, ...(solo ? [] : [{ T: B, nick: ref.nick }]),
       ...extra.map((e) => ({ T: e.trace, nick: e.nick })),
       ...(opts.group || []).map((g) => ({ T: g.trace, nick: g.nick })),
     ].filter((p) => p.T && p.T.n >= n);
@@ -512,7 +516,7 @@
       m.gb = seg(A, m) - best; m.who = who;
       ideal += best - seg(B, m);
     });
-    let gm = "ref"; // microsettori confrontati col riferimento ("ref") o col migliore del gruppo ("best")
+    let gm = solo ? "best" : "ref"; // microsettori confrontati col riferimento ("ref") o col migliore del gruppo ("best")
     const gv = (m) => (gm === "ref" ? m.g : m.gb);
 
     // mappa (vista dall'alto: x a destra, z verso l'alto)
@@ -552,9 +556,9 @@
     el.innerHTML = `
       <div class="cmp-head">
         <div class="mini"><div class="k"><span class="sw me"></span>${esc(me.nick)}</div><div class="v">${fmt(me.lap)}</div></div>
-        <div class="mini"><div class="k"><span class="sw ref"></span>${esc(ref.nick)}${opts.refIsRecord ? " · record" : ""}</div><div class="v">${fmt(ref.lap)}</div></div>
-        <div class="mini"><div class="k">Distacco</div><div class="v" style="color:${col(gap)}">${sign(gap)}${Math.abs(gap).toFixed(3)}</div></div>
-        ${others.length ? `<label class="cmp-pick"><span>Confronta con</span><select id="cmpOther">${others.map((o) => `<option value="${esc(o.key)}" ${o.key === opts.refKey ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>` : ""}
+        ${solo ? "" : `<div class="mini"><div class="k"><span class="sw ref"></span>${esc(ref.nick)}${opts.refIsRecord ? " · record" : ""}</div><div class="v">${fmt(ref.lap)}</div></div>
+        <div class="mini"><div class="k">Distacco</div><div class="v" style="color:${col(gap)}">${sign(gap)}${Math.abs(gap).toFixed(3)}</div></div>`}
+        ${others.length ? `<label class="cmp-pick"><span>Confronta con</span><select id="cmpOther">${opts.canSolo ? `<option value="" ${solo ? "selected" : ""}>${solo ? "Scegli un giro…" : "Nessuno: solo questo giro"}</option>` : ""}${optsHtml(others, opts.refKey)}</select></label>` : ""}
       </div>
       ${extraRow()}
       <div class="cmp-top">
@@ -572,7 +576,7 @@
               <span class="seg" id="trajView"><button data-v="2d" class="on">2D</button><button data-v="3d" title="Vista 3D: trascina per girare la camera, doppio tocco per rimetterla dietro">3D</button></span>
               <span class="seg" id="trajMode"><button data-c="drv" class="on">Piloti</button><button data-c="ped">Gas/freno</button><button data-c="tyr" title="Quanto strisciano le gomme: verde corretto, giallo al limite, rosso troppo">Gomme</button>${hasRide ? `<button data-c="bot" title="Dove il fondo tocca (rosso) e dove l'auto prende sconnessioni (giallo): confronta le traiettorie">Fondo</button>` : ""}</span>
               <button class="zbtn" data-z="1" aria-label="Allontana">−</button><button class="zbtn" data-z="-1" aria-label="Avvicina">+</button>
-                <button class="zbtn eng-btn" id="trajEng" title="Modalità ingegnere: ti spiega il giro curva per curva">🎧 Ingegnere</button>
+                ${solo ? "" : `<button class="zbtn eng-btn" id="trajEng" title="Modalità ingegnere: ti spiega il giro curva per curva">🎧 Ingegnere</button>`}
                 <button class="zbtn" id="trajFull" aria-label="Schermo intero" title="Schermo intero (F)">⛶</button>
             </div>
           </div>
@@ -585,22 +589,22 @@
         </div>
         <div class="panel cmp-ms">
           <div class="panel-head"><h2>Microsettori</h2>
-            <span class="seg" id="msMode"><button data-m="ref" class="on" title="Distacco dal riferimento">vs ${esc(ref.nick)}</button><button data-m="best" title="Distacco dal più veloce del gruppo in ogni microsettore">vs migliori</button></span></div>
+            ${solo ? `<span class="hint">contro i migliori del gruppo</span>` : `<span class="seg" id="msMode"><button data-m="ref" class="on" title="Distacco dal riferimento">vs ${esc(ref.nick)}</button><button data-m="best" title="Distacco dal più veloce del gruppo in ogni microsettore">vs migliori</button></span>`}</div>
           <div class="ms-ideal" title="Somma dei microsettori più veloci tra ${pool.length} giri con la telemetria">Giro ideale del gruppo <b>${fmt(ideal)}</b> · tu <span style="color:${col(me.lap - ideal)}">${sign(me.lap - ideal)}${Math.abs(me.lap - ideal).toFixed(3)}</span></div>
           <div id="cmpList"></div>
         </div>
-        <div class="panel cmp-eng">
+        ${solo ? "" : `<div class="panel cmp-eng">
           <div class="panel-head"><h2>Ingegnere</h2><span class="hint">${esc(me.nick)} contro ${esc(ref.nick)} · tocca una curva per vederla</span></div>
           <div id="cmpEng"></div>
-        </div>
+        </div>`}
       </div>
       <div class="cmp-readout" id="cmpRead">Passa sul grafico o trascina il pallino sulla pista per leggere i valori</div>
       <div class="panel cmp-charts" id="cmpCharts"></div>
       <div class="panel cmp-corners">
-        <div class="panel-head"><h2>Curva per curva</h2><span class="hint">tu / ${esc(ref.nick)} · tocca una riga per ingrandirla</span></div>
+        <div class="panel-head"><h2>Curva per curva</h2><span class="hint">${solo ? "" : `tu / ${esc(ref.nick)} · `}tocca una riga per ingrandirla</span></div>
         <div class="cc-wrap" id="cmpCorners"></div>
       </div>
-      <div class="cmp-legend"><span><i class="sw me"></i>${esc(me.nick)}</span><span><i class="sw ref"></i>${esc(ref.nick)}</span>${xLeg()}<span><i class="sq" style="background:var(--green)"></i>guadagni</span><span><i class="sq" style="background:var(--red)"></i>perdi</span></div>`;
+      <div class="cmp-legend"><span><i class="sw me"></i>${esc(me.nick)}</span>${solo ? "" : `<span><i class="sw ref"></i>${esc(ref.nick)}</span>`}${xLeg()}<span><i class="sq" style="background:var(--green)"></i>guadagni</span><span><i class="sq" style="background:var(--red)"></i>perdi</span></div>`;
 
     const pick = document.getElementById("cmpOther");
     if (pick && opts.onPickOther) pick.addEventListener("change", () => opts.onPickOther(pick.value));
@@ -609,8 +613,18 @@
     if (addSel && opts.onSetExtra) addSel.addEventListener("change", () => addSel.value && opts.onSetExtra([...xKeys, addSel.value]));
     el.querySelectorAll(".xchip button").forEach((b) => b.addEventListener("click", () => opts.onSetExtra && opts.onSetExtra(xKeys.filter((k) => k !== b.dataset.k))));
 
+    // voci dei menu: quelle con lo stesso "group" (stessa categoria, altre categorie) stanno sotto un titolo
+    function optsHtml(list, on) {
+      const groups = new Map();
+      for (const o of list) { const g = o.group || ""; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(o); }
+      return [...groups].map(([g, l]) => {
+        const s = l.map((o) => `<option value="${esc(o.key)}" ${o.key === on ? "selected" : ""}>${esc(o.label)}</option>`).join("");
+        return g ? `<optgroup label="${esc(g)}">${s}</optgroup>` : s;
+      }).join("");
+    }
     // riga degli altri piloti: un'etichetta per ognuno (× per toglierlo) e il menu per aggiungerne
     function extraRow() {
+      if (solo) return "";
       const free = others.filter((o) => o.key !== opts.refKey && !XD.some((d) => d.key === o.key));
       const canAdd = opts.onSetExtra && free.length && XD.length < (opts.maxExtra || XC.length);
       if (!XD.length && !canAdd) return "";
@@ -618,7 +632,7 @@
         const g = d.lap - ref.lap;
         return `<span class="xchip"><i class="sw" style="background:${d.c}"></i>${esc(d.nick)} <b>${fmt(d.lap)}</b> <span style="color:${col(g)}">${sign(g)}${Math.abs(g).toFixed(3)}</span>${opts.onSetExtra ? `<button data-k="${esc(d.key)}" aria-label="Togli ${esc(d.nick)}" title="Togli dal confronto">×</button>` : ""}</span>`;
       }).join("");
-      const add = canAdd ? `<select id="cmpAdd" aria-label="Aggiungi un pilota al confronto"><option value="">+ Aggiungi pilota</option>${free.map((o) => `<option value="${esc(o.key)}">${esc(o.label)}</option>`).join("")}</select>` : "";
+      const add = canAdd ? `<select id="cmpAdd" aria-label="Aggiungi un pilota al confronto"><option value="">+ Aggiungi pilota</option>${optsHtml(free)}</select>` : "";
       return `<div class="cmp-extra">${chips}${add}</div>`;
     }
 
@@ -638,7 +652,7 @@
       s += `<rect x="${(mx(0) - 2).toFixed(1)}" y="${(my(0) - 9).toFixed(1)}" width="4" height="18" fill="var(--text)" transform="rotate(${fa.toFixed(1)} ${mx(0).toFixed(1)} ${my(0).toFixed(1)})"/>`;
       // modalità Fondo: dove il fondo tocca (rosso) e le sconnessioni (giallo), per te e per il riferimento
       if (tmode === "bot") {
-        for (const d of [DR[1], DR[0]]) {
+        for (const d of solo ? [DR[0]] : [DR[1], DR[0]]) {
           if (!d.bot) continue;
           for (let a = 0; a < n; a++) {
             const lv = d.bot[a];
@@ -700,7 +714,7 @@
           transform="rotate(${((Math.atan2(midY(1) - midY(0), midX(1) - midX(0)) * 180) / Math.PI).toFixed(1)} ${midX(0).toFixed(2)} ${midY(0).toFixed(2)})"/>`;
       if (tmode === "drv") {
         for (const d of XD) s += `<polyline points="${pts2((i) => d.P.x[i], (i) => -d.P.z[i], 0, n - 1)}" stroke="${d.c}" stroke-width="2" ${ln}/>`;
-        s += `<polyline points="${pts2(bx, by, 0, n - 1)}" stroke="var(--purple)" stroke-width="2.4" ${ln}/>
+        s += `${solo ? "" : `<polyline points="${pts2(bx, by, 0, n - 1)}" stroke="var(--purple)" stroke-width="2.4" ${ln}/>`}
           <polyline points="${pts2(ax, ay, 0, n - 1)}" stroke="var(--accent)" stroke-width="2.4" ${ln}/>`;
       } else {
         // verde gas pieno, rosso freno, bianco rilascio o gas parziale
@@ -721,16 +735,16 @@
         };
         // tu linea piena, il riferimento tratteggiato, gli altri piloti a puntini (sotto a tutti)
         for (const d of XD) s += runs(d, (i) => d.P.x[i], (i) => -d.P.z[i], `stroke-width="1.8" stroke-dasharray="1.5 3.5"`);
-        s += runs(DR[1], bx, by, `stroke-width="2" stroke-dasharray="5 4"`) + runs(DR[0], ax, ay, `stroke-width="2.6"`);
+        s += (solo ? "" : runs(DR[1], bx, by, `stroke-width="2" stroke-dasharray="5 4"`)) + runs(DR[0], ax, ay, `stroke-width="2.6"`);
       }
       // pallini (il tuo sopra a tutti); nomi e dati stanno fissi nel riquadro a lato
       for (let k = DR.length - 1; k >= 0; k--) s += `<circle id="trajD${k}" fill="${DR[k].c}" stroke="var(--bg)"/>`;
       document.getElementById("cmpTraj").innerHTML = s;
       document.getElementById("trajLeg").innerHTML = (tmode === "drv"
-        ? `<span><i class="sw me"></i>${esc(me.nick)}</span><span><i class="sw ref"></i>${esc(ref.nick)}</span>${xLeg()}`
-        : tmode === "bot" ? `<span><i class="sq" style="background:var(--red)"></i>il fondo tocca (sotto ${BOTTOM_MM} mm)</span><span><i class="sq" style="background:#facc15"></i>sconnessione (colpo da ${BUMP_MM} mm in su, cordoli esclusi)</span><span>${DR.filter((d) => !d.bot).length ? `senza dati: ${DR.filter((d) => !d.bot).map((d) => esc(d.nick)).join(", ")} (giri del tracker prima della 1.3.0) · ` : ""}${view === "3d" ? "" : `linea piena ${esc(me.nick)}, tratteggio ${esc(ref.nick)}`}</span>`
-        : tmode === "tyr" ? `<span><i class="sq" style="background:var(--green)"></i>gomme corrette</span><span><i class="sq" style="background:#facc15"></i>al limite</span><span><i class="sq" style="background:var(--red)"></i>strisciano troppo</span><span>${DR.every((d) => d.S.real) ? "misura del gioco" : "stima da volante e traiettoria"}${view === "3d" ? "" : ` · linea piena ${esc(me.nick)}, tratteggio ${esc(ref.nick)}`}</span>`
-        : `<span><i class="sq" style="background:var(--green)"></i>gas pieno</span><span><i class="sq" style="background:#e8ecf3"></i>rilascio / parziale</span><span><i class="sq" style="background:var(--red)"></i>freno</span><span>${view === "3d" ? "" : `linea piena ${esc(me.nick)}, tratteggio ${esc(ref.nick)}${XD.length ? `, puntini ${XD.map((d) => esc(d.nick)).join(" / ")}` : ""}`}</span>`) +
+        ? `<span><i class="sw me"></i>${esc(me.nick)}</span>${solo ? "" : `<span><i class="sw ref"></i>${esc(ref.nick)}</span>`}${xLeg()}`
+        : tmode === "bot" ? `<span><i class="sq" style="background:var(--red)"></i>il fondo tocca (sotto ${BOTTOM_MM} mm)</span><span><i class="sq" style="background:#facc15"></i>sconnessione (colpo da ${BUMP_MM} mm in su, cordoli esclusi)</span><span>${DR.filter((d) => !d.bot).length ? `senza dati: ${DR.filter((d) => !d.bot).map((d) => esc(d.nick)).join(", ")} (giri del tracker prima della 1.3.0) · ` : ""}${view === "3d" || solo ? "" : `linea piena ${esc(me.nick)}, tratteggio ${esc(ref.nick)}`}</span>`
+        : tmode === "tyr" ? `<span><i class="sq" style="background:var(--green)"></i>gomme corrette</span><span><i class="sq" style="background:#facc15"></i>al limite</span><span><i class="sq" style="background:var(--red)"></i>strisciano troppo</span><span>${DR.every((d) => d.S.real) ? "misura del gioco" : "stima da volante e traiettoria"}${view === "3d" || solo ? "" : ` · linea piena ${esc(me.nick)}, tratteggio ${esc(ref.nick)}`}</span>`
+        : `<span><i class="sq" style="background:var(--green)"></i>gas pieno</span><span><i class="sq" style="background:#e8ecf3"></i>rilascio / parziale</span><span><i class="sq" style="background:var(--red)"></i>freno</span><span>${view === "3d" || solo ? "" : `linea piena ${esc(me.nick)}, tratteggio ${esc(ref.nick)}${XD.length ? `, puntini ${XD.map((d) => esc(d.nick)).join(" / ")}` : ""}`}</span>`) +
         `<span class="traj-note">${v3err ? "3D non disponibile su questo dispositivo · " : ""}${view === "3d" ? (!v3 ? "caricamento 3D…" : `${hasY ? `${edgeNote} · altezza dal gioco` : "pista piatta: giri registrati senza altezza"} · paesaggio di fantasia`) : edgeNote}</span>`;
       setView(tv.cx, tv.cy, tv.w);
       placeDots();
@@ -796,10 +810,11 @@
         const f = fi(d), row = boxRows[k];
         let ci = Math.round(f), lp = rt == null ? 0 : where(d).lap;
         if (ci >= n) { ci = 0; lp++; } // sul traguardo
-        let dd;
-        if (rt == null) dd = k === 1 ? -D[cur] : d.T.t[cur] - B.t[cur]; // il riferimento si confronta con te
+        let dd = 0;
+        if (solo) dd = 0; // da solo: nessun distacco
+        else if (rt == null) dd = k === 1 ? -D[cur] : d.T.t[cur] - B.t[cur]; // il riferimento si confronta con te
         else { const r = DR[k === 1 ? 0 : 1], R = r.T; dd = (d.T.t[ci] - d.T.t[rc0] + lp * d.lt) - (R.t[ci] - R.t[rc0] + lp * r.lt); } // distacco accumulato dalla partenza, giri compresi
-        setTxt(row.g, `${dd >= 0 ? "+" : "−"}${Math.abs(dd).toFixed(3)}`);
+        setTxt(row.g, solo ? "" : `${dd >= 0 ? "+" : "−"}${Math.abs(dd).toFixed(3)}`);
         row.g.style.color = col(dd);
         setTxt(row.r, gearTxt(d.T.gear[ci]));
         setTxt(row.m, d.T.gear[ci] > 0 ? String(d.T.gear[ci]) : d.T.gear[ci] === 0 ? "N" : "R"); // marcia sul display del volante
@@ -910,7 +925,7 @@
     let toastT = 0;
     function lapDone() {
       const b = document.getElementById("trajToast");
-      if (!b || rc0 !== 0) return; // partiti a metà giro: il distacco non sarebbe quello del giro
+      if (!b || solo || rc0 !== 0) return; // partiti a metà giro: il distacco non sarebbe quello del giro
       b.innerHTML = `🏁 ${DR.slice(1).map((d) => { const g = d.lt - DR[0].lt; return `<b style="color:${d.c}">${esc(d.nick)}</b> ${g > 0 ? "+" : "−"}${Math.abs(g).toFixed(3)}`; }).join(" · ")} · si riparte insieme`;
       b.classList.add("on");
       clearTimeout(toastT);
@@ -1199,10 +1214,12 @@
       const box = document.getElementById("cmpCorners");
       if (!box) return;
       const kmh = (a, b) => {
+        if (solo) return `<b>${Math.round(a)}</b>`;
         const d = a - b, c = Math.abs(d) < 0.5 ? "var(--faint)" : d > 0 ? "var(--green)" : "var(--red)";
         return `<b>${Math.round(a)}</b> / ${Math.round(b)}<small style="color:${c}">${Math.abs(d) < 0.5 ? "=" : (d > 0 ? "+" : "−") + Math.round(Math.abs(d))}</small>`;
       };
       const brake = (a, b) => {
+        if (solo) return a == null ? `<span class="cc-none">senza freno</span>` : `<b>${Math.round(a)} m</b>`;
         if (a == null && b == null) return `<span class="cc-none">senza freno</span>`;
         const t = (v) => (v == null ? "—" : Math.round(v) + " m");
         let d = "";
@@ -1215,9 +1232,9 @@
         return `<tr class="${sel === i ? "on" : ""}" data-i="${i}">
           <td class="cc-n"><i class="ms-k">${i + 1}</i>${esc(m.real || m.name)}</td>
           <td>${brake(a.bp, b.bp)}</td><td>${kmh(a.vmin, b.vmin)}</td><td>${kmh(a.vout, b.vout)}</td>
-          <td class="cc-t" style="color:${col(m.g)}">${sign(m.g)}${Math.abs(m.g).toFixed(3)}</td></tr>`;
+          <td class="cc-t" style="color:${col(solo ? m.gb : m.g)}">${sign(solo ? m.gb : m.g)}${Math.abs(solo ? m.gb : m.g).toFixed(3)}</td></tr>`;
       }).join("");
-      box.innerHTML = `<table class="cc"><thead><tr><th>Curva</th><th title="Dove inizia la frenata, in metri prima dell'apice">Frenata</th><th>Minima km/h</th><th title="Velocità 100 m dopo l'apice">Uscita km/h</th><th class="cc-t">Tempo</th></tr></thead><tbody>${rows}</tbody></table>`;
+      box.innerHTML = `<table class="cc"><thead><tr><th>Curva</th><th title="Dove inizia la frenata, in metri prima dell'apice">Frenata</th><th>Minima km/h</th><th title="Velocità 100 m dopo l'apice">Uscita km/h</th><th class="cc-t"${solo ? ` title="Distacco dal più veloce del gruppo in quella curva"` : ""}>${solo ? "Dal migliore" : "Tempo"}</th></tr></thead><tbody>${rows}</tbody></table>`;
       box.querySelectorAll("tr[data-i]").forEach((tr) => tr.addEventListener("click", () => {
         select(+tr.dataset.i);
         el.querySelector(".cmp-top").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1416,7 +1433,7 @@
     let W = 1000;
     const L = 46, R = 8;
     const CH = [
-      { id: "d", t: "Distacco (s) · sopra lo zero perdi", h: 120 },
+      ...(solo ? [] : [{ id: "d", t: "Distacco (s) · sopra lo zero perdi", h: 120 }]),
       { id: "v", t: "Velocità (km/h)", h: 170 },
       { id: "th", t: "Gas", h: 80 },
       { id: "b", t: "Freno", h: 80 },
@@ -1498,7 +1515,7 @@
           const mid = 5 + (1 - (0 - lo) / (hi - lo)) * (c.h - 10);
           body = (c.id === "s" ? `<line x1="${L}" x2="${W - R}" y1="${mid}" y2="${mid}" stroke="var(--line-2)"/>` : "") +
             xs.map((a, j) => `<path d="${line(a, lo, hi, c.h)}" fill="none" stroke="${XD[j].c}" stroke-width="1.3" opacity="0.9"/>`).join("") +
-            `<path d="${line(pair[0], lo, hi, c.h)}" fill="none" stroke="var(--purple)" stroke-width="1.6"/>
+            `${solo ? "" : `<path d="${line(pair[0], lo, hi, c.h)}" fill="none" stroke="var(--purple)" stroke-width="1.6"/>`}
             <path d="${line(pair[1], lo, hi, c.h)}" fill="none" stroke="var(--accent)" stroke-width="1.6"/>` +
             (c.id === "s"
               ? `<text x="${L - 6}" y="16" text-anchor="end" class="lbl">Dx</text><text x="${L - 6}" y="${mid + 4}" text-anchor="end" class="lbl">0</text><text x="${L - 6}" y="${c.h - 4}" text-anchor="end" class="lbl">Sx</text>`
@@ -1506,7 +1523,7 @@
               ? `<text x="${L - 6}" y="16" text-anchor="end" class="lbl">${Math.round(hi)}</text><text x="${L - 6}" y="${c.h - 4}" text-anchor="end" class="lbl">${Math.round(lo)}</text>`
               : `<text x="${L - 6}" y="16" text-anchor="end" class="lbl">100%</text>`);
         }
-        out += `<div class="sub-label"><span>${c.t}</span>${c.id === "d" ? `<span>${Math.round(r0 * step)}–${Math.round(r1 * step)} m${sel !== null ? ` · <a href="#" id="cmpAll">giro intero</a>` : ""}</span>` : ""}</div>
+        out += `<div class="sub-label"><span>${c.t}</span>${c === CH[0] ? `<span>${Math.round(r0 * step)}–${Math.round(r1 * step)} m${sel !== null ? ` · <a href="#" id="cmpAll">giro intero</a>` : ""}</span>` : ""}</div>
           <svg class="cmp-chart" viewBox="0 0 ${W} ${c.h}" width="${W}" height="${c.h}">
             <rect x="${L}" y="0" width="${W - L - R}" height="${c.h}" rx="6" fill="var(--bg-2)"/>${body}
             <line class="cur" x1="-5" x2="-5" y1="0" y2="${c.h}" stroke="var(--text)" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>`;
@@ -1546,7 +1563,8 @@
       });
       const st = (v) => (Math.abs(v) < 0.02 ? "0" : `${Math.round(Math.abs(v) * 100)}% ${v > 0 ? "dx" : "sx"}`);
       const br = A.brk[i] > 0.03 || B.brk[i] > 0.03 ? ` · freno ${Math.round(A.brk[i] * 100)}% / ${Math.round(B.brk[i] * 100)}%` : "";
-      document.getElementById("cmpRead").textContent =
+      document.getElementById("cmpRead").textContent = solo
+        ? `${Math.round(i * step)} m · ${me.nick} ${Math.round(A.speed[i])} km/h ${gearTxt(A.gear[i])} · gas ${Math.round(A.thr[i] * 100)}% · freno ${Math.round(A.brk[i] * 100)}% · sterzo ${st(A.steer[i])}${hasRide ? ` · fondo ${rideTxt(A)}` : ""}` :
         `${Math.round(i * step)} m · ${me.nick} ${Math.round(A.speed[i])} km/h ${A.gear[i]}ª · ${ref.nick} ${Math.round(B.speed[i])} km/h ${B.gear[i]}ª · Δ ${D[i] >= 0 ? "+" : ""}${D[i].toFixed(3)} s${XD.map((d) => { const x = d.T.t[i] - B.t[i]; return ` · ${d.nick} ${Math.round(d.T.speed[i])} km/h ${gearTxt(d.T.gear[i])} Δ ${x >= 0 ? "+" : ""}${x.toFixed(3)} s`; }).join("")}${br} · sterzo ${st(A.steer[i])} / ${st(B.steer[i])} · linea ${me.nick}: ${lateral(i)}${hasRide ? ` · fondo ${[A, B].map(rideTxt).join(" / ")}` : ""}`;
       function rideTxt(T) {
         const R = T.ride;
@@ -1572,7 +1590,7 @@
     }
 
     // partenza: la curva dove si perde di più, già ingrandita
-    const worst = MS.reduce((w, m) => (m.g > w.g ? m : w), MS[0]);
+    const worst = MS.reduce((w, m) => (gv(m) > gv(w) ? m : w), MS[0]);
     cur = worst.apex ?? Math.round((worst.a + worst.b) / 2);
     fitRange(Math.max(0, cur - Math.round(120 / step)), Math.min(n - 1, cur + Math.round(120 / step)));
     drawMap(); drawTraj(); drawList(); drawCorners(); drawEng(); drawCharts();
@@ -1645,7 +1663,7 @@
     cm3.addEventListener("wheel", (e) => { if (!m3) return; e.preventDefault(); m3.zoomBy(Math.exp(e.deltaY * 0.0012)); renderMap3d(); }, { passive: false });
     cm3.addEventListener("dblclick", () => { if (m3) { m3.reset(); renderMap3d(); } });
     try { if (localStorage.getItem("lmu-map-view") === "3d") setMapView("3d"); } catch (e) { /* niente memoria */ }
-    document.getElementById("trajEng").addEventListener("click", () => (eng ? closeEng() : openEng()));
+    document.getElementById("trajEng")?.addEventListener("click", () => (eng ? closeEng() : openEng()));
     document.getElementById("trajFull").addEventListener("click", () => setFull(!trajP.classList.contains("full")));
     const togglePlay = () => (eng ? eng.toggle() : raf ? stopReplay() : startReplay());
     document.getElementById("trajPlay").addEventListener("click", togglePlay);

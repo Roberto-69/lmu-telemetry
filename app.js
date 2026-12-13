@@ -1149,6 +1149,7 @@
       const k = `${r.track_id}|${r.cls}`;
       if (!trackRec.has(k) || r.best < trackRec.get(k)) trackRec.set(k, r.best);
     }
+    const telHref = (l) => H("confronto/" + enc("giro:" + l.id));
     // Raggruppa i giri in sessioni: stesso pilota/pista/auto e pause sotto i 30 minuti
     const sessions = [];
     for (const l of d.recent) {
@@ -1165,11 +1166,23 @@
     const items = sessions.map((s) => {
       const l = s.lap;
       const valid = s.laps.filter((x) => x.valid);
-      const best = valid.length ? Math.min(...valid.map((x) => num(x.lap_time))) : null;
+      const clean = valid.filter((x) => !x.pit_lap);
+      const top = (clean.length ? clean : valid).reduce((a, x) => (!a || num(x.lap_time) < num(a.lap_time) ? x : a), null);
+      const best = top && num(top.lap_time);
+      const sid = `${s.key}|${s.uid || s.first}`, open = state.openSession === sid;
+      const lapsHtml = !open ? "" : `<div class="feed-laps">${[...s.laps].sort((a, b) => (a.driven_at < b.driven_at ? -1 : 1)).map((x) => {
+        const t = num(x.lap_time);
+        const body = `<span class="lap-n">Giro ${x.lap_no ?? "—"}</span>
+          <span class="tags">${x === top ? `<span class="badge rec">MIGLIORE</span>` : ""}${x.pit_lap ? `<span class="badge">BOX</span>` : !x.valid ? `<span class="badge bad">NON VALIDO</span>` : ""}${x.valid ? qualiBadge(lapQuali(x)) + licoBadge(x) : ""}</span>
+          <span class="time ${x.valid ? "" : "invalid"}">${fmtLap(t)}</span>
+          <span class="gap">${x.valid && x !== top ? fmtGap(t - best) : ""}</span>`;
+        return x.has_trace ? `<a href="${telHref(x)}" title="Apri la telemetria di questo giro">${body}<span class="go">Telemetria →</span></a>`
+          : `<div>${body}<span class="go off">senza telemetria</span></div>`;
+      }).join("")}</div>`;
       const isPb = best != null && Math.abs(best - (pbBest.get(s.key) ?? -1)) < 0.0005;
       const isRec = best != null && Math.abs(best - (trackRec.get(`${l.track_id}|${clsOf(l)}`) ?? -1)) < 0.0005;
       return `
-        <li>
+        <li class="${open ? "open" : ""}" data-s="${esc(sid)}" role="button" tabindex="0" aria-expanded="${open}" title="${open ? "Chiudi i giri" : "Mostra i giri di questa sessione"}">
           <span class="when">${ago(new Date(s.last).toISOString())}</span>
           <div class="what">
             <div class="l1">${esc(l.nick)} ${clsBadge(clsOf(l))}
@@ -1179,15 +1192,26 @@
           </div>
           <div style="text-align:right">
             <span class="time ${best == null ? "invalid" : ""}">${fmtLap(best)}</span>
-            <div class="gap" style="font-size:11px">miglior giro</div>
+            ${top?.has_trace ? `<div><a class="btn sm feed-tel" href="${telHref(top)}" title="Telemetria del miglior giro della sessione">Telemetria</a></div>` : `<div class="gap" style="font-size:11px">miglior giro</div>`}
           </div>
+          ${lapsHtml}
         </li>`;
     }).join("");
     $app.innerHTML = `
       <div class="panel">
-        <div class="panel-head"><h2>Ultime sessioni</h2><span class="hint">${sessions.length} sessioni dagli ultimi ${d.recent.length} giri</span></div>
+        <div class="panel-head"><h2>Ultime sessioni</h2><span class="hint">${sessions.length} sessioni dagli ultimi ${d.recent.length} giri · tocca una sessione per vedere i giri</span></div>
         <ul class="feed">${items}</ul>
       </div>`;
+    $app.querySelectorAll(".feed li").forEach((li) => {
+      const toggle = () => { state.openSession = state.openSession === li.dataset.s ? null : li.dataset.s; renderFeed(); };
+      li.addEventListener("click", (e) => { if (!e.target.closest("a, .feed-laps")) toggle(); });
+      li.addEventListener("keydown", (e) => {
+        if (e.target !== li || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        toggle();
+        [...$app.querySelectorAll(".feed li")].find((x) => x.dataset.s === li.dataset.s)?.focus();
+      });
+    });
   }
 
   // ---------------------------------------------------------------- piloti
@@ -1333,7 +1357,7 @@
   }
 
   function viewHead(title, sub) {
-    return `<div class="view-head"><a class="back" href="${homeHref()}">← Classifiche</a>
+    return `<div class="view-head"><a class="back" href="${homeHref()}">← ${{ feed: "Ultime sessioni", drivers: "Piloti" }[state.tab] || "Classifiche"}</a>
       <div><h1>${title}</h1>${sub ? `<div class="h-sub">${sub}</div>` : ""}</div></div>`;
   }
   function renderMissing() {
@@ -1429,7 +1453,7 @@
         <button class="btn ghost sm" id="lapsPdf">Esporta PDF</button>
       </div>
       ${groups || `<div class="empty" style="padding:40px"><p>Nessun giro da mostrare.</p></div>`}
-      <p class="foot-note">I giri si azzerano il giorno 1 di ogni mese; il giro migliore resta per sempre. La telemetria dei giri (TEL) resta fino alle 10 del mattino dopo, quella dei giri migliori per sempre.</p>`;
+      <p class="foot-note">I giri si azzerano il giorno 1 di ogni mese; il giro migliore resta per sempre. La telemetria dei giri (TEL) resta fino alle 10 del mattino dopo, quella del miglior giro di ogni sessione fino a fine mese, quella dei giri migliori per sempre.</p>`;
 
     document.getElementById("validOnly").addEventListener("change", (e) => { state.validOnly = e.target.checked; renderLaps(); });
     // PDF: la finestra di stampa del browser ("Salva come PDF"), con un foglio di stile chiaro (@media print).
@@ -1524,27 +1548,30 @@
     }
     if (!r) return renderMissing();
     // si confronta solo con lo stesso tipo di giro (passo con passo, qualifica con qualifica)
-    const peers = d.rows.filter((x) => x.track_id === r.track_id && x.kind === r.kind && x.hasTrace && x.key !== r.key).sort((a, b) => a.best - b.best);
+    const peers = d.rows.filter((x) => x.track_id === r.track_id && x.kind === r.kind && x.hasTrace && x.key !== r.key && x.lapId !== r.lapId).sort((a, b) => a.best - b.best);
     const classRec = Math.min(...d.rows.filter((x) => x.track_id === r.track_id && x.kind === r.kind && x.cls === r.cls).map((x) => x.best));
-    const ref = (v.ref && d.byKey.get(v.ref)) || r.own || peers.find((x) => x.cls === r.cls) || peers[0];
+    // un giro singolo (giro:<id>) si apre da solo: il confronto lo sceglie chi guarda, dal menu
+    const single = String(r.key).startsWith("giro:");
+    const solo = single && !(v.ref && d.byKey.get(v.ref)?.hasTrace);
+    const ref = solo ? null : (v.ref && d.byKey.get(v.ref)) || r.own || peers.find((x) => x.cls === r.cls) || peers[0];
     const head = viewHead(`Telemetria · ${esc(r.nick)}${ref ? " vs " + esc(ref.nick) : ""}`, `${esc(r.track)} · ${esc(r.car)}${ref && ref.car !== r.car ? " / " + esc(ref.car) : ""}`);
-    if (!r.hasTrace || !ref) {
-      $app.innerHTML = head + `<div class="empty" style="padding:40px"><p>${!r.hasTrace ? (r.own !== undefined ? "La telemetria di questo giro non c'è più: si tiene fino alle 10 del mattino dopo." : "Per questo giro migliore non c'è la telemetria: arriva con il prossimo record personale fatto con il tracker aggiornato.") : "Nessun altro giro con la telemetria su questa pista con cui confrontarlo."}</p></div>`;
+    if (!r.hasTrace || (!ref && !solo)) {
+      $app.innerHTML = head + `<div class="empty" style="padding:40px"><p>${!r.hasTrace ? (r.own !== undefined ? "La telemetria di questo giro non c'è più: si tiene quella del miglior giro di ogni sessione fino a fine mese, quella degli altri giri fino alle 10 del mattino dopo." : "Per questo giro migliore non c'è la telemetria: arriva con il prossimo record personale fatto con il tracker aggiornato.") : "Nessun altro giro con la telemetria su questa pista con cui confrontarlo."}</p></div>`;
       return;
     }
     $app.innerHTML = head + `<div id="cmp"><div class="loading"><div class="spinner"></div>Carico la telemetria…</div></div>`;
     // altri piloti oltre al riferimento (#confronto/io/rif/altro1/altro2…), al massimo MAX_EXTRA
-    const extra = [...new Set(v.more || [])].map((k) => d.byKey.get(k))
+    const extra = solo ? [] : [...new Set(v.more || [])].map((k) => d.byKey.get(k))
       .filter((x) => x && x.hasTrace && x.track_id === r.track_id && x.kind === r.kind && x.key !== r.key && x.key !== ref.key).slice(0, MAX_EXTRA);
     // tutto il gruppo della stessa classe, per il giro ideale: se una telemetria non arriva si va avanti senza
-    const shown = new Set([r.key, ref.key, ...extra.map((x) => x.key)]);
+    const shown = new Set([r.key, ref?.key, ...extra.map((x) => x.key)]);
     const group = peers.filter((x) => x.cls === r.cls && !shown.has(x.key)).slice(0, 20);
     const groupP = Promise.allSettled(group.map(getTrace));
     const lapsP = source().laps(r).catch(() => []);
-    const wearP = source().wear([r, ref, ...extra].map((x) => x.lapId).filter((x) => x != null)).catch(() => new Map());
+    const wearP = source().wear([r, ref, ...extra].filter(Boolean).map((x) => x.lapId).filter((x) => x != null)).catch(() => new Map());
     let A, B, E, G, myLaps, WR;
     try {
-      [A, B, ...E] = await Promise.all([getTrace(r), getTrace(ref), ...extra.map(getTrace)]);
+      [A, B, ...E] = await Promise.all([getTrace(r), solo ? null : getTrace(ref), ...extra.map(getTrace)]);
       [G, myLaps, WR] = await Promise.all([groupP, lapsP, wearP]);
     } catch (e) {
       const unsupported = typeof DecompressionStream === "undefined";
@@ -1555,16 +1582,18 @@
     const carOf = (x) => ({ car: x.car, cls: x.cls, wear: WR.get(String(x.lapId)) || null });
     window.LMU_COMPARE.render(document.getElementById("cmp"),
       { trace: A, nick: r.nick, lap: r.best, ...carOf(r) },
-      { trace: B, nick: ref.nick, lap: ref.best, ...carOf(ref) },
+      solo ? null : { trace: B, nick: ref.nick, lap: ref.best, ...carOf(ref) },
       {
-        refKey: ref.key,
+        solo, canSolo: single,
+        refKey: ref?.key,
         track: r.track,
-        refIsRecord: Math.abs(ref.best - classRec) < 0.0005 && ref.cls === r.cls,
-        others: (r.own && !peers.includes(r.own) ? [r.own, ...peers] : peers).map((p) => ({ key: p.key, label: `${p.nick}${p === r.own ? " (suo migliore)" : ""} · ${p.car} · ${fmtLap(p.best)}` })),
+        refIsRecord: !solo && Math.abs(ref.best - classRec) < 0.0005 && ref.cls === r.cls,
+        // prima la stessa categoria, poi le altre (nella F1 sono le squadre: un elenco solo)
+        others: [...new Set([...(r.own ? [r.own] : []), ...peers.filter((p) => p.cls === r.cls), ...peers])].map((p) => ({ key: p.key, group: isF1() ? "" : p.cls === r.cls ? "Stessa categoria" : "Altre categorie", label: `${p.nick}${p === r.own ? " (suo migliore)" : ""} · ${p.car} · ${fmtLap(p.best)}` })),
         extra: extra.map((x, i) => ({ trace: E[i], nick: x.nick, lap: x.best, key: x.key, ...carOf(x) })),
         group: group.map((x, i) => G[i].status === "fulfilled" ? { trace: G[i].value, nick: x.nick, car: x.car, cls: x.cls } : null).filter(Boolean),
         maxExtra: MAX_EXTRA,
-        onPickOther: (k) => go(k, extra.map((x) => x.key).filter((x) => x !== k)),
+        onPickOther: (k) => !k ? go(null, []) : go(k, extra.map((x) => x.key).filter((x) => x !== k)),
         onSetExtra: (keys) => go(ref.key, keys),
       });
     const cons = document.createElement("div");
@@ -1572,7 +1601,7 @@
     cons.innerHTML = consistency(myLaps);
     document.getElementById("cmp").appendChild(cons);
     function go(refKey, keys) {
-      location.hash = H(`confronto/${[r.key, refKey, ...keys].map(enc).join("/")}`);
+      location.hash = H(`confronto/${[r.key, refKey, ...keys].filter(Boolean).map(enc).join("/")}`);
     }
   }
 

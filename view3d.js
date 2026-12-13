@@ -213,7 +213,7 @@ export function create(canvas, cfg) {
   const groove = new Float32Array(n), curvS = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     let s = 0;
-    for (const T of [drivers[0].P, drivers[1].P]) s += (T.x[i] - mE(i)) * fn[i] - (T.z[i] - mN(i)) * fe[i];
+    for (const T of [drivers[0].P, (drivers[1] || drivers[0]).P]) s += (T.x[i] - mE(i)) * fn[i] - (T.z[i] - mN(i)) * fe[i];
     groove[i] = s / 2;
     const a = idx(i - 4), b = idx(i + 4);
     curvS[i] = wrap(Math.atan2(fn[b], fe[b]) - Math.atan2(fn[a], fe[a])); // positiva = curva a sinistra
