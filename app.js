@@ -168,6 +168,7 @@
     laps: new Map(),     // tutti i giri per chiave pilota|pista|auto
     traces: new Map(),   // telemetria decodificata per chiave
     challenge: {},       // gioco -> sfida della settimana (null se il database non ce l'ha)
+    feedLaps: {},        // gioco -> giri degli ultimi giorni per Ultime sessioni
     totals: {},          // gioco -> { wins, laps }: vittorie delle sfide e giri per mese, che non si cancellano mai
     lapRows: new Map(),  // giri singoli aperti in telemetria (#confronto/giro:<id>)
     view: null,          // { type: "giri" | "confronto" | "reset", key, ref }
@@ -347,6 +348,18 @@
       }
       return res;
     },
+    // Giri degli ultimi giorni, solo le colonne che servono alla pagina Ultime sessioni (a blocchi di 1000)
+    async feed(game) {
+      const cols = "id,driver_id,nick,track_id,track,track_display,car_id,car,car_class,game,session_uid,session_type,lap_no,lap_time,valid,pit_lap,stint_lap,fuel_start,fuel_end,ve_start,ve_end,kind,coast_s,driven_at,has_trace";
+      const since = new Date(Date.now() - FEED_DAYS * 86400000).toISOString();
+      const out = [];
+      for (let i = 0; i < 10; i++) {
+        const rows = await api(`v_laps?select=${cols}&game=eq.${game}&driven_at=gte.${enc(since)}&order=driven_at.desc,id.desc&limit=1000&offset=${i * 1000}`);
+        out.push(...rows);
+        if (rows.length < 1000) break;
+      }
+      return out;
+    },
     // Tutte le sfide con un vincitore: la tabella non si svuota mai (né reset né pulizia mensile)
     wins(game) {
       return api(`challenges?select=week_start,winner_driver,winner_nick&game=eq.${game}&winner_nick=not.is.null&order=week_start.desc`);
@@ -414,6 +427,9 @@
         previous: { id: wk - 1, week_start: new Date(mon.getTime() - 7 * day).toLocaleDateString("sv-SE"), track: b.track_display, car: b.car, car_class: b.car_class, game, winner_nick: b.nick, winner_time: num(b.best_lap) },
         demo: true,
       };
+    },
+    async feed(game) {
+      return demoLaps.filter((l) => gameOf(l) === game);
     },
     // le ultime 6 settimane, con la stessa regola del vincitore "della settimana scorsa" qui sopra
     async wins(game) {
@@ -1133,75 +1149,104 @@
     });
   }
 
-  // ---------------------------------------------------------------- ultimi giri
+  // ---------------------------------------------------------------- ultime sessioni: il diario del gruppo
+  // Giorno per giorno chi è stato online e, solo se c'è, il record che ha fatto. I record si aprono sempre in
+  // telemetria (resta per sempre); gli altri giri, toccando il pilota, solo finché la loro telemetria c'è.
+  const FEED_DAYS = 7;
+  async function loadFeed(game) {
+    if (state.feedLoading?.[game]) return;
+    (state.feedLoading ||= {})[game] = true;
+    try {
+      state.feedLaps[game] = await source().feed(game);
+    } catch {
+      state.feedLaps[game] = state.feedLaps[game] || []; // senza rete: restano gli ultimi giri già scaricati
+    } finally {
+      state.feedLoading[game] = false;
+    }
+    if (state.game === game && state.section !== "home" && !state.view && state.tab === "feed" && state.data) renderFeed();
+  }
   function renderFeed() {
     const d = state.data;
-    if (!d.recent.length) return renderEmpty();
-    // Record personali e record della pista (per classe) per i badge
-    // (passo o qualifica: vale il migliore dei due, la sessione può contenere giri di tutti e due i tipi)
-    const pbBest = new Map();
-    for (const r of d.rows) {
-      const k = comboKey(r);
-      if (!pbBest.has(k) || r.best < pbBest.get(k)) pbBest.set(k, r.best);
+    if (!state.feedLaps[state.game]) loadFeed(state.game);
+    // giri degli ultimi giorni più quelli arrivati in diretta
+    const byId = new Map();
+    for (const l of [...(state.feedLaps[state.game] || []), ...d.recent]) {
+      const old = byId.get(l.id);
+      byId.set(l.id, old?.has_trace && !l.has_trace ? { ...l, has_trace: true } : l);
     }
-    const trackRec = new Map();
+    const today = eveningOf(new Date().toISOString());
+    const first = eveningOf(new Date(Date.now() - (FEED_DAYS - 1) * 86400000).toISOString());
+    const laps = [...byId.values()].filter((l) => eveningOf(l.driven_at) >= first);
+    if (!laps.length && !d.rows.length) return renderEmpty();
+
+    // record della pista: il migliore per classe e tipo di giro, come nella pagina Piloti
+    const rec = new Map();
     for (const r of d.rows) {
-      const k = `${r.track_id}|${r.cls}`;
-      if (!trackRec.has(k) || r.best < trackRec.get(k)) trackRec.set(k, r.best);
+      const k = `${r.track_id}|${r.cls}|${r.kind}`;
+      if (!rec.has(k) || r.best < rec.get(k).best) rec.set(k, r);
     }
-    const telHref = (l) => H("confronto/" + enc("giro:" + l.id));
-    // Raggruppa i giri in sessioni: stesso pilota/pista/auto e pause sotto i 30 minuti
-    const sessions = [];
-    for (const l of d.recent) {
-      const key = `${l.driver_id}|${l.track_id}|${l.car_id}`;
-      const at = new Date(l.driven_at).getTime();
-      const s = sessions.find((x) => x.key === key && (x.uid ? x.uid === l.session_uid : Math.abs(x.first - at) < 30 * 60000));
-      if (s) {
-        s.laps.push(l);
-        s.first = Math.min(s.first, at);
-      } else {
-        sessions.push({ key, uid: l.session_uid, first: at, last: at, lap: l, laps: [l] });
+    const isRec = (r) => rec.get(`${r.track_id}|${r.cls}|${r.kind}`) === r;
+    const recIds = new Set([...rec.values()].map((r) => r.lapId)), pbIds = new Set(d.rows.map((r) => r.lapId));
+    const telHref = (id) => H("confronto/" + enc("giro:" + id));
+
+    const days = new Map(); // giorno -> pilota -> i suoi giri
+    for (const l of laps) {
+      const day = eveningOf(l.driven_at);
+      if (!days.has(day)) days.set(day, new Map());
+      const m = days.get(day);
+      if (!m.has(l.driver_id)) m.set(l.driver_id, { id: l.driver_id, nick: l.nick, laps: [], last: "" });
+      const x = m.get(l.driver_id);
+      x.laps.push(l);
+      if (l.driven_at > x.last) x.last = l.driven_at;
+    }
+    const yesterday = eveningOf(new Date(Date.now() - 86400000).toISOString());
+    const dayName = (day) => (day === today ? "Oggi" : day === yesterday ? "Ieri" : eveningLabel(day));
+
+    const lapsHtml = (list) => {
+      const groups = new Map(); // stessa sessione, pista e auto
+      for (const l of [...list].sort((a, b) => (a.driven_at < b.driven_at ? -1 : 1))) {
+        const k = `${l.session_uid}|${l.track_id}|${l.car_id}`;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(l);
       }
-    }
-    const items = sessions.map((s) => {
-      const l = s.lap;
-      const valid = s.laps.filter((x) => x.valid);
-      const clean = valid.filter((x) => !x.pit_lap);
-      const top = (clean.length ? clean : valid).reduce((a, x) => (!a || num(x.lap_time) < num(a.lap_time) ? x : a), null);
-      const best = top && num(top.lap_time);
-      const sid = `${s.key}|${s.uid || s.first}`, open = state.openSession === sid;
-      const lapsHtml = !open ? "" : `<div class="feed-laps">${[...s.laps].sort((a, b) => (a.driven_at < b.driven_at ? -1 : 1)).map((x) => {
-        const t = num(x.lap_time);
-        const body = `<span class="lap-n">Giro ${x.lap_no ?? "—"}</span>
-          <span class="tags">${x === top ? `<span class="badge rec">MIGLIORE</span>` : ""}${x.pit_lap ? `<span class="badge">BOX</span>` : !x.valid ? `<span class="badge bad">NON VALIDO</span>` : ""}${x.valid ? qualiBadge(lapQuali(x)) + licoBadge(x) : ""}</span>
-          <span class="time ${x.valid ? "" : "invalid"}">${fmtLap(t)}</span>
-          <span class="gap">${x.valid && x !== top ? fmtGap(t - best) : ""}</span>`;
-        return x.has_trace ? `<a href="${telHref(x)}" title="Apri la telemetria di questo giro">${body}<span class="go">Telemetria →</span></a>`
-          : `<div>${body}<span class="go off">senza telemetria</span></div>`;
+      return `<div class="feed-laps">${[...groups.values()].reverse().map((g) => {
+        const ok = g.filter((x) => x.valid), clean = ok.filter((x) => !x.pit_lap);
+        const top = (clean.length ? clean : ok).reduce((a, x) => (!a || num(x.lap_time) < num(a.lap_time) ? x : a), null);
+        const l = g[0];
+        return `<h3>${esc(l.track_display || l.track)} · ${esc(l.car)} ${clsBadge(clsOf(l))}<small>${esc(SESSION_IT[l.session_type] || l.session_type || "")}</small></h3>` + g.map((x) => {
+          const t = num(x.lap_time);
+          const body = `<span class="lap-n">Giro ${x.lap_no ?? "—"}</span>
+            <span class="tags">${recIds.has(x.id) ? `<span class="badge rec">RECORD</span>` : pbIds.has(x.id) ? `<span class="badge pb">PERSONALE</span>` : x === top ? `<span class="badge">MIGLIORE</span>` : ""}${x.pit_lap ? `<span class="badge">BOX</span>` : !x.valid ? `<span class="badge bad">NON VALIDO</span>` : ""}${x.valid ? qualiBadge(lapQuali(x)) + licoBadge(x) : ""}</span>
+            <span class="time ${x.valid ? "" : "invalid"}">${fmtLap(t)}</span>
+            <span class="gap">${x.valid && x !== top ? fmtGap(t - num(top.lap_time)) : ""}</span>`;
+          return x.has_trace ? `<a href="${telHref(x.id)}" title="Apri la telemetria di questo giro">${body}<span class="go">Telemetria →</span></a>` : `<div>${body}<span class="go"></span></div>`;
+        }).join("");
       }).join("")}</div>`;
-      const isPb = best != null && Math.abs(best - (pbBest.get(s.key) ?? -1)) < 0.0005;
-      const isRec = best != null && Math.abs(best - (trackRec.get(`${l.track_id}|${clsOf(l)}`) ?? -1)) < 0.0005;
-      return `
-        <li class="${open ? "open" : ""}" data-s="${esc(sid)}" role="button" tabindex="0" aria-expanded="${open}" title="${open ? "Chiudi i giri" : "Mostra i giri di questa sessione"}">
-          <span class="when">${ago(new Date(s.last).toISOString())}</span>
-          <div class="what">
-            <div class="l1">${esc(l.nick)} ${clsBadge(clsOf(l))}
-              ${isRec ? `<span class="badge rec">RECORD</span>` : isPb ? `<span class="badge pb">PERSONALE</span>` : ""}
-              ${l.session_type ? `<span class="badge">${esc(SESSION_IT[l.session_type] || l.session_type)}</span>` : ""}</div>
-            <div class="l2">${esc(l.track_display || l.track)} · ${esc(l.car)} · ${s.laps.length} giri, ${valid.length} validi</div>
-          </div>
-          <div style="text-align:right">
-            <span class="time ${best == null ? "invalid" : ""}">${fmtLap(best)}</span>
-            ${top?.has_trace ? `<div><a class="btn sm feed-tel" href="${telHref(top)}" title="Telemetria del miglior giro della sessione">Telemetria</a></div>` : `<div class="gap" style="font-size:11px">miglior giro</div>`}
-          </div>
-          ${lapsHtml}
-        </li>`;
+    };
+
+    const panels = [...days.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([day, m]) => {
+      const items = [...m.values()].sort((a, b) => (a.last < b.last ? 1 : -1)).map((x) => {
+        const recs = d.rows.filter((r) => r.driver_id === x.id && isRec(r) && r.lap.when && eveningOf(r.lap.when) === day)
+          .sort((a, b) => (a.lap.when < b.lap.when ? 1 : -1));
+        const what = !recs.length ? "" : ` e ha stabilito ${recs.length > 1 ? `<b>${recs.length} nuovi record!</b>` : "<b>un nuovo record!</b>"}`;
+        const sid = day + "|" + x.id, open = state.openSession === sid;
+        const recHtml = recs.map((r) => {
+          const body = `<span class="badge rec">RECORD</span>
+            <span class="fr-w">${esc(r.track)} · ${esc(r.car)} · ${KINDS[r.kind].toLowerCase()}</span><span class="time">${fmtLap(r.best)}</span>`;
+          return r.hasTrace ? `<a href="${telHref(r.lapId)}" title="Apri la telemetria del record">${body}<span class="go">Telemetria →</span></a>` : `<div>${body}<span class="go"></span></div>`;
+        }).join("");
+        return `
+          <li class="${open ? "open" : ""} ${recs.length ? "top" : ""}" data-s="${esc(sid)}" role="button" tabindex="0" aria-expanded="${open}" title="${open ? "Chiudi i giri" : "Mostra i giri"}">
+            <div class="fd-line"><b class="nick">${esc(x.nick)}</b> è stato online${what}</div>
+            <span class="when">${day === today ? ago(x.last) : new Date(x.last).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })} · ${x.laps.length} ${x.laps.length === 1 ? "giro" : "giri"}</span>
+            ${recHtml ? `<div class="feed-recs">${recHtml}</div>` : ""}
+            ${open ? lapsHtml(x.laps) : ""}
+          </li>`;
+      }).join("");
+      return `<div class="panel ev"><div class="panel-head"><h2>${esc(dayName(day))}</h2><span class="hint">${m.size} pilot${m.size === 1 ? "a" : "i"} online</span></div><ul class="feed">${items}</ul></div>`;
     }).join("");
-    $app.innerHTML = `
-      <div class="panel">
-        <div class="panel-head"><h2>Ultime sessioni</h2><span class="hint">${sessions.length} sessioni dagli ultimi ${d.recent.length} giri · tocca una sessione per vedere i giri</span></div>
-        <ul class="feed">${items}</ul>
-      </div>`;
+    $app.innerHTML = (panels || `<div class="empty" style="padding:40px"><p>Nessuno online negli ultimi ${FEED_DAYS} giorni.</p></div>`)
+      + `<p class="foot-note">Ultimi ${FEED_DAYS} giorni, il giorno cambia alle 6 del mattino. Tocca un pilota per vedere i suoi giri. La telemetria dei record, anche personali, resta per sempre, quella degli altri giri fino alle 10 del mattino dopo.</p>`;
     $app.querySelectorAll(".feed li").forEach((li) => {
       const toggle = () => { state.openSession = state.openSession === li.dataset.s ? null : li.dataset.s; renderFeed(); };
       li.addEventListener("click", (e) => { if (!e.target.closest("a, .feed-laps")) toggle(); });
@@ -1453,7 +1498,7 @@
         <button class="btn ghost sm" id="lapsPdf">Esporta PDF</button>
       </div>
       ${groups || `<div class="empty" style="padding:40px"><p>Nessun giro da mostrare.</p></div>`}
-      <p class="foot-note">I giri si azzerano il giorno 1 di ogni mese; il giro migliore resta per sempre. La telemetria dei giri (TEL) resta fino alle 10 del mattino dopo, quella del miglior giro di ogni sessione fino a fine mese, quella dei giri migliori per sempre.</p>`;
+      <p class="foot-note">I giri si azzerano il giorno 1 di ogni mese; il giro migliore resta per sempre. La telemetria dei giri (TEL) resta fino alle 10 del mattino dopo, quella dei giri migliori per sempre.</p>`;
 
     document.getElementById("validOnly").addEventListener("change", (e) => { state.validOnly = e.target.checked; renderLaps(); });
     // PDF: la finestra di stampa del browser ("Salva come PDF"), con un foglio di stile chiaro (@media print).
@@ -1556,7 +1601,7 @@
     const ref = solo ? null : (v.ref && d.byKey.get(v.ref)) || r.own || peers.find((x) => x.cls === r.cls) || peers[0];
     const head = viewHead(`Telemetria · ${esc(r.nick)}${ref ? " vs " + esc(ref.nick) : ""}`, `${esc(r.track)} · ${esc(r.car)}${ref && ref.car !== r.car ? " / " + esc(ref.car) : ""}`);
     if (!r.hasTrace || (!ref && !solo)) {
-      $app.innerHTML = head + `<div class="empty" style="padding:40px"><p>${!r.hasTrace ? (r.own !== undefined ? "La telemetria di questo giro non c'è più: si tiene quella del miglior giro di ogni sessione fino a fine mese, quella degli altri giri fino alle 10 del mattino dopo." : "Per questo giro migliore non c'è la telemetria: arriva con il prossimo record personale fatto con il tracker aggiornato.") : "Nessun altro giro con la telemetria su questa pista con cui confrontarlo."}</p></div>`;
+      $app.innerHTML = head + `<div class="empty" style="padding:40px"><p>${!r.hasTrace ? (r.own !== undefined ? "La telemetria di questo giro non c'è più: si tiene fino alle 10 del mattino dopo, quella dei record per sempre." : "Per questo giro migliore non c'è la telemetria: arriva con il prossimo record personale fatto con il tracker aggiornato.") : "Nessun altro giro con la telemetria su questa pista con cui confrontarlo."}</p></div>`;
       return;
     }
     $app.innerHTML = head + `<div id="cmp"><div class="loading"><div class="spinner"></div>Carico la telemetria…</div></div>`;
@@ -2100,8 +2145,10 @@
       const raw = await source().overview();
       // sfida: quella del gioco aperto si aggiorna sul posto, quella dell'altro si ricarica quando si apre
       for (const g of Object.keys(state.challenge)) if (g !== state.game || !silent) delete state.challenge[g];
+      for (const g of Object.keys(state.feedLaps)) if (g !== state.game || !silent) delete state.feedLaps[g];
       for (const g of Object.keys(state.totals)) if (g !== state.game || !silent) delete state.totals[g];
       applyData(raw, !!silent);
+      if (silent && state.feedLaps[state.game]) loadFeed(state.game);
       if (silent && state.section !== "home") loadChallenge(state.game).then(() => { if (state.totals[state.game]) loadTotals(state.game); });
     } catch (e) {
       $status.className = "status error";
