@@ -168,6 +168,7 @@
     laps: new Map(),     // tutti i giri per chiave pilota|pista|auto
     traces: new Map(),   // telemetria decodificata per chiave
     challenge: {},       // gioco -> sfida della settimana (null se il database non ce l'ha)
+    totals: {},          // gioco -> { wins, laps }: vittorie delle sfide e giri per mese, che non si cancellano mai
     lapRows: new Map(),  // giri singoli aperti in telemetria (#confronto/giro:<id>)
     view: null,          // { type: "giri" | "confronto" | "reset", key, ref }
     era: null,           // id del reset da cui vedere l'archivio (null = classifica attuale)
@@ -346,6 +347,14 @@
       }
       return res;
     },
+    // Tutte le sfide con un vincitore: la tabella non si svuota mai (né reset né pulizia mensile)
+    wins(game) {
+      return api(`challenges?select=week_start,winner_driver,winner_nick&game=eq.${game}&winner_nick=not.is.null&order=week_start.desc`);
+    },
+    // Giri fatti per pilota e mese (014_contatori_per_sempre.sql): restano anche quando i giri si cancellano
+    lapCounts(game) {
+      return api(`lap_counts?select=driver_id,nick,month,laps&game=eq.${game}&order=month.desc`);
+    },
   };
 
   let demoLaps = null;
@@ -405,6 +414,26 @@
         previous: { id: wk - 1, week_start: new Date(mon.getTime() - 7 * day).toLocaleDateString("sv-SE"), track: b.track_display, car: b.car, car_class: b.car_class, game, winner_nick: b.nick, winner_time: num(b.best_lap) },
         demo: true,
       };
+    },
+    // le ultime 6 settimane, con la stessa regola del vincitore "della settimana scorsa" qui sopra
+    async wins(game) {
+      const rows = aggregate(demoLaps.filter((l) => gameOf(l) === game)).pb;
+      if (!rows.length) return [];
+      const mon = new Date(); mon.setHours(0, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+      const wk = Math.floor(mon.getTime() / 604800000);
+      return [0, 1, 2, 3, 4, 5].map((i) => {
+        const b = rows[((wk - i) * 7 + 3) % rows.length];
+        return { week_start: new Date(mon.getTime() - (i + 1) * 604800000).toLocaleDateString("sv-SE"), winner_driver: b.driver_id, winner_nick: b.nick };
+      });
+    },
+    async lapCounts(game) {
+      const out = new Map();
+      for (const l of demoLaps.filter((x) => gameOf(x) === game)) {
+        const month = lapMonth(l.driven_at), k = l.driver_id + month;
+        if (!out.has(k)) out.set(k, { driver_id: l.driver_id, nick: l.nick, month, laps: 0 });
+        out.get(k).laps++;
+      }
+      return [...out.values()];
     },
   };
   const source = () => (state.mode === "demo" ? Demo : Live);
@@ -486,6 +515,7 @@
       }
       raw.recent = [...fresh.reverse(), ...raw.recent].slice(0, 400);
       applyData(raw, true);
+      if (state.totals[state.game]) loadTotals(state.game);
     } catch {
       /* rete assente: riprova al giro successivo */
     } finally {
@@ -1161,9 +1191,35 @@
   }
 
   // ---------------------------------------------------------------- piloti
+  // Mese di un giro come nel database: cambia il giorno 1 alle 6 del mattino, ora italiana
+  const lapMonth = (at) => new Date(new Date(at).getTime() - 6 * 3600000).toLocaleDateString("sv-SE", { timeZone: "Europe/Rome" }).slice(0, 7) + "-01";
+  // Contatori che non si cancellano mai: sfide della settimana vinte e giri fatti
+  async function loadTotals(game) {
+    if (state.totalsLoading?.[game]) return;
+    (state.totalsLoading ||= {})[game] = true;
+    const old = state.totals[game];
+    try {
+      // prima la sfida: è quella chiamata che conferma nel database il vincitore della settimana appena finita
+      if (state.challenge[game] === undefined) await loadChallenge(game);
+      // se il database non ha ancora il 011 o il 014, o manca la rete, resta l'ultimo conteggio (o niente)
+      const [wins, laps] = await Promise.all([
+        source().wins(game).catch(() => old?.wins || null),
+        source().lapCounts(game).catch(() => old?.laps || null),
+      ]);
+      // vale solo chi ha vinto una settimana finita (ora italiana), non chi è in testa adesso
+      const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Rome" });
+      const over = (w) => new Date(Date.parse(w.week_start + "T00:00:00Z") + 7 * 86400000).toISOString().slice(0, 10) <= today;
+      state.totals[game] = { wins: wins && wins.filter(over), laps };
+    } finally {
+      state.totalsLoading[game] = false;
+    }
+    if (state.game === game && state.section !== "home" && !state.view && state.tab === "drivers" && state.data) renderDrivers();
+  }
   function renderDrivers() {
     const d = state.data;
-    if (!d.rows.length) return renderEmpty();
+    if (!state.totals[state.game]) loadTotals(state.game);
+    const { wins, laps } = state.totals[state.game] || {};
+    if (!d.rows.length && !wins?.length && !laps?.length) return renderEmpty();
     const drivers = new Map();
     for (const r of d.rows) {
       if (!drivers.has(r.driver_id)) drivers.set(r.driver_id, { nick: r.nick, rows: [], laps: 0, last: "" });
@@ -1172,6 +1228,26 @@
       x.laps += r.laps || 0;
       if (r.last > x.last) x.last = r.last;
     }
+    // Vittorie e giri restano per sempre: chi ne ha ma non ha più tempi in classifica (reset) ha comunque la sua
+    // scheda. Se il pilota è stato tolto dal database vale il nick.
+    const cardOf = (id, nick) => {
+      const low = nick.toLowerCase();
+      if (!drivers.has(id)) id = [...drivers].find(([, x]) => x.nick.toLowerCase() === low)?.[0] ?? (id || "nick:" + low);
+      if (!drivers.has(id)) drivers.set(id, { nick, rows: [], laps: 0, last: "" });
+      return id;
+    };
+    const add = (m, k, n) => m.set(k, (m.get(k) || 0) + n);
+    const winCount = new Map(), lapsAll = new Map(), lapsMonth = new Map();
+    const month = lapMonth(Date.now());
+    const monthName = new Date(month + "T12:00:00").toLocaleDateString("it-IT", { month: "long" });
+    for (const c of laps || []) {
+      const id = cardOf(c.driver_id, c.nick);
+      add(lapsAll, id, c.laps);
+      if (c.month === month) add(lapsMonth, id, c.laps);
+    }
+    for (const w of wins || []) add(winCount, cardOf(w.winner_driver, w.winner_nick), 1);
+    const sum = (m) => [...m.values()].reduce((a, n) => a + n, 0);
+    const int = (n) => (n || 0).toLocaleString("it-IT", { useGrouping: "always" });
     // Record di pista per classe vinti (passo, qualifica e lico contano ognuno come un record)
     const rec = new Map();
     for (const r of d.rows) {
@@ -1192,16 +1268,19 @@
           <div class="dcard">
             <div class="top">
               <div class="avatar">${esc(x.nick.slice(0, 1).toUpperCase())}</div>
-              <div style="min-width:0"><div class="name">${esc(x.nick)}</div><div class="meta">attivo ${ago(x.last)} · ${esc(fav)}</div></div>
+              <div style="min-width:0"><div class="name">${esc(x.nick)}</div><div class="meta">${x.last ? `attivo ${ago(x.last)} · ${esc(fav)}` : "nessun tempo in classifica"}</div></div>
             </div>
-            <div class="dstats">
+            <div class="dstats${laps ? " four" : ""}">
               <div class="mini"><div class="k">Record</div><div class="v" style="color:var(--purple)">${recCount.get(id) || 0}</div></div>
               <div class="mini"><div class="k">Piste</div><div class="v">${tracks}</div></div>
-              <div class="mini"><div class="k">Giri</div><div class="v">${x.laps}</div></div>
+              ${laps ? `<div class="mini" title="Tutti i giri fatti, anche non validi: non si azzera mai"><div class="k">Giri totali</div><div class="v">${int(lapsAll.get(id))}</div></div>
+              <div class="mini" title="Tutti i giri fatti questo mese, anche non validi"><div class="k">Giri ${monthName}</div><div class="v">${int(lapsMonth.get(id))}</div></div>`
+              : `<div class="mini"><div class="k">Giri</div><div class="v">${x.laps}</div></div>`}
             </div>
+            ${wins ? `<div class="dwins${winCount.get(id) ? " has" : ""}">${TROPHY}<span>Sfide della settimana vinte</span><b>${winCount.get(id) || 0}</b></div>` : ""}
           </div>`;
       }).join("");
-    $app.innerHTML = `<div class="section-label">Piloti del gruppo · ordinati per record di pista (${isF1() ? "per squadra, passo e qualifica" : "per classe, passo, qualifica e lico"})</div><div class="drivers">${cards}</div>`;
+    $app.innerHTML = `<div class="section-label">Piloti del gruppo · ordinati per record di pista (${isF1() ? "per squadra, passo e qualifica" : "per classe, passo, qualifica e lico"})${laps ? ` · giri del gruppo: ${int(sum(lapsAll))} in totale, ${int(sum(lapsMonth))} a ${monthName}` : ""}</div><div class="drivers">${cards}</div>`;
   }
 
   // ---------------------------------------------------------------- pagine (#giri, #confronto, #reset)
@@ -1992,8 +2071,9 @@
       const raw = await source().overview();
       // sfida: quella del gioco aperto si aggiorna sul posto, quella dell'altro si ricarica quando si apre
       for (const g of Object.keys(state.challenge)) if (g !== state.game || !silent) delete state.challenge[g];
+      for (const g of Object.keys(state.totals)) if (g !== state.game || !silent) delete state.totals[g];
       applyData(raw, !!silent);
-      if (silent && state.section !== "home") loadChallenge(state.game);
+      if (silent && state.section !== "home") loadChallenge(state.game).then(() => { if (state.totals[state.game]) loadTotals(state.game); });
     } catch (e) {
       $status.className = "status error";
       $status.textContent = "OFFLINE";
