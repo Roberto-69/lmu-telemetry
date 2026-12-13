@@ -369,15 +369,19 @@ main { max-width: 1400px; margin: 0 auto; padding: 20px clamp(16px, 4vw, 40px) 4
 .feed .what .l2 { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed .time.invalid { color: var(--faint); text-decoration: line-through; }
 
-.drivers { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.drivers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr)); gap: 12px; }
 .dcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 12px; }
 .dcard .top { display: flex; align-items: center; gap: 12px; }
 .avatar {
   width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
   font-weight: 900; font-size: 18px; color: var(--accent-ink); background: var(--accent);
 }
-.dcard .name { font-weight: 900; font-size: 18px; }
+.dcard .name { font-weight: 900; }
 .dcard .meta { color: var(--muted); font-size: 12px; }
+/* schede tutte alte uguali: ogni testo su una riga sola, se è troppo lungo finisce con i puntini */
+.dcard .name, .dcard .meta, .dcard .mini .k { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcard .name { font-size: 17px; padding-right: 3px; }
+.dcard .mini .k { letter-spacing: 0.06em; }
 .dstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .dstats .mini .v { font-size: 18px; }
 .dstats.four { grid-template-columns: repeat(2, 1fr); }

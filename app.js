@@ -1268,7 +1268,7 @@
           <div class="dcard">
             <div class="top">
               <div class="avatar">${esc(x.nick.slice(0, 1).toUpperCase())}</div>
-              <div style="min-width:0"><div class="name">${esc(x.nick)}</div><div class="meta">${x.last ? `attivo ${ago(x.last)} · ${esc(fav)}` : "nessun tempo in classifica"}</div></div>
+              <div style="min-width:0"><div class="name" title="${esc(x.nick)}">${esc(x.nick)}</div><div class="meta">${x.last ? `attivo ${ago(x.last)}` : "nessun tempo in classifica"}</div><div class="meta" title="${esc(fav)}">${esc(fav) || "&nbsp;"}</div></div>
             </div>
             <div class="dstats${laps ? " four" : ""}">
               <div class="mini"><div class="k">Record</div><div class="v" style="color:var(--purple)">${recCount.get(id) || 0}</div></div>
