@@ -1150,7 +1150,7 @@
   }
 
   // ---------------------------------------------------------------- ultime sessioni: il diario del gruppo
-  // Giorno per giorno chi è stato online e, solo se c'è, il record che ha fatto. I record si aprono sempre in
+  // Giorno per giorno chi è stato online e, solo se ci sono, i record di pista e personali che ha fatto. I record si aprono sempre in
   // telemetria (resta per sempre); gli altri giri, toccando il pilota, solo finché la loro telemetria c'è.
   const FEED_DAYS = 7;
   async function loadFeed(game) {
@@ -1226,26 +1226,34 @@
 
     const panels = [...days.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([day, m]) => {
       const items = [...m.values()].sort((a, b) => (a.last < b.last ? 1 : -1)).map((x) => {
-        const recs = d.rows.filter((r) => r.driver_id === x.id && isRec(r) && r.lap.when && eveningOf(r.lap.when) === day)
+        const bests = d.rows.filter((r) => r.driver_id === x.id && r.lap.when && eveningOf(r.lap.when) === day)
           .sort((a, b) => (a.lap.when < b.lap.when ? 1 : -1));
-        const what = !recs.length ? "" : ` e ha stabilito ${recs.length > 1 ? `<b>${recs.length} nuovi record!</b>` : "<b>un nuovo record!</b>"}`;
+        // prima i record di pista, poi quelli solo personali (un record di pista è già anche personale)
+        const recs = bests.filter(isRec), pbs = bests.filter((r) => !isRec(r));
+        const done = [
+          recs.length ? `<b class="w-rec">${recs.length > 1 ? `${recs.length} nuovi record` : "un nuovo record"}${pbs.length ? " di pista" : ""}</b>` : "",
+          pbs.length ? `<b class="w-pb">${pbs.length > 1 ? `${pbs.length} record personali` : "un record personale"}</b>` : "",
+        ].filter(Boolean);
+        const what = done.length ? ` e ha stabilito ${done.join(" e ")}!` : "";
         const sid = day + "|" + x.id, open = state.openSession === sid;
-        const recHtml = recs.map((r) => {
-          const body = `<span class="badge rec">RECORD</span>
-            <span class="fr-w">${esc(r.track)} · ${esc(r.car)} · ${KINDS[r.kind].toLowerCase()}</span><span class="time">${fmtLap(r.best)}</span>`;
-          return r.hasTrace ? `<a href="${telHref(r.lapId)}" title="Apri la telemetria del record">${body}<span class="go">Telemetria →</span></a>` : `<div>${body}<span class="go"></span></div>`;
+        const recHtml = [...recs, ...pbs].map((r) => {
+          const body = `${isRec(r) ? `<span class="badge rec">RECORD</span>` : `<span class="badge pb">PERSONALE</span>`}
+            <span class="fr-w">${esc(r.track)} · ${esc(r.car)} ${clsBadge(r.cls)} · ${KINDS[r.kind].toLowerCase()}</span><span class="time">${fmtLap(r.best)}</span>`;
+          return r.hasTrace ? `<a href="${telHref(r.lapId)}" title="Apri la telemetria del record${isRec(r) ? "" : " personale"}">${body}<span class="go">Telemetria →</span></a>` : `<div>${body}<span class="go"></span></div>`;
         }).join("");
         return `
-          <li class="${open ? "open" : ""} ${recs.length ? "top" : ""}" data-s="${esc(sid)}" role="button" tabindex="0" aria-expanded="${open}" title="${open ? "Chiudi i giri" : "Mostra i giri"}">
+          <li class="${open ? "open" : ""} ${recs.length ? "top" : pbs.length ? "pb" : ""}" data-s="${esc(sid)}" role="button" tabindex="0" aria-expanded="${open}" title="${open ? "Chiudi i giri" : "Mostra i giri"}">
             <div class="fd-line"><b class="nick">${esc(x.nick)}</b> è stato online${what}</div>
             <span class="when">${day === today ? ago(x.last) : new Date(x.last).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })} · ${x.laps.length} ${x.laps.length === 1 ? "giro" : "giri"}</span>
             ${recHtml ? `<div class="feed-recs">${recHtml}</div>` : ""}
             ${open ? lapsHtml(x.laps) : ""}
           </li>`;
       }).join("");
-      return `<div class="panel ev"><div class="panel-head"><h2>${esc(dayName(day))}</h2><span class="hint">${m.size} pilot${m.size === 1 ? "a" : "i"} online</span></div><ul class="feed">${items}</ul></div>`;
+      return `<div class="panel ev"><div class="panel-head"><h2>${esc(dayName(day))}</h2><span class="hint">${day === today ? "" : m.size === 1 ? "1 pilota collegato" : `${m.size} piloti collegati`}</span></div><ul class="feed">${items}</ul></div>`;
     }).join("");
-    $app.innerHTML = (panels || `<div class="empty" style="padding:40px"><p>Nessuno online negli ultimi ${FEED_DAYS} giorni.</p></div>`)
+    const n = days.get(today)?.size || 0;
+    const count = `<div class="feed-count">${!n ? "Oggi non si è ancora collegato nessuno" : n === 1 ? "Oggi si è collegato <b>1</b> pilota!" : `Oggi si sono collegati <b>${n}</b> piloti!`}</div>`;
+    $app.innerHTML = count + (panels || `<div class="empty" style="padding:40px"><p>Nessuno online negli ultimi ${FEED_DAYS} giorni.</p></div>`)
       + `<p class="foot-note">Ultimi ${FEED_DAYS} giorni, il giorno cambia alle 6 del mattino. Tocca un pilota per vedere i suoi giri. La telemetria dei record, anche personali, resta per sempre, quella degli altri giri fino alle 10 del mattino dopo.</p>`;
     $app.querySelectorAll(".feed li").forEach((li) => {
       const toggle = () => { state.openSession = state.openSession === li.dataset.s ? null : li.dataset.s; renderFeed(); };
