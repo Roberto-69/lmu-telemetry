@@ -1848,29 +1848,34 @@
     if (state.view?.type === "pulizia") renderPurge();
   }
 
-  // Versioni del tracker: le Release "tracker-vX.Y.Z" del repository pubblico (vedi irl_tracker/updater.py).
-  // Sul sito sempre due: la più nuova e la precedente. Una Release segnata "pre-release" su GitHub è ritirata:
-  // non compare qui e i tracker non la installano
+  // Versioni dei programmi: ognuno ha le sue Release nel repository pubblico ("tracker-v", "dashboard-v",
+  // "ingegnere-v", vedi irl_tracker/updater.py); fino alla 1.7.0 Dashboard e Ingegnere stavano in quelle del tracker.
+  // Sul sito sempre due per programma: la più nuova e la precedente. Una Release segnata "pre-release" su GitHub è
+  // ritirata: non compare qui e i tracker non la installano
+  const PROGRAMS = [
+    { name: "iRL Tracker", tags: ["tracker-v"], files: ["iRL-Tracker.exe", "LMU-Tracker.exe"], what: "manda i giri" },
+    { name: "iRL Dashboard", tags: ["dashboard-v", "tracker-v"], files: ["iRL-Dashboard.exe"], what: "i dati sopra il cruscotto" },
+    { name: "iRL Ingegnere", tags: ["ingegnere-v", "tracker-v"], files: ["iRL-Ingegnere.exe"], what: "i consigli a voce" },
+  ];
   const RELEASES_PAGE = "https://github.com/Roberto-69/lmu-telemetry/releases";
   async function loadTrackerVersion() {
     try {
-      const res = await fetch("https://api.github.com/repos/Roberto-69/lmu-telemetry/releases?per_page=30");
+      const res = await fetch("https://api.github.com/repos/Roberto-69/lmu-telemetry/releases?per_page=100");
       if (!res.ok) throw new Error("HTTP " + res.status);
-      state.trackers = (await res.json())
-        .filter((r) => !r.draft && !r.prerelease && /^tracker-v\d+\.\d+\.\d+$/.test(r.tag_name))
-        .map((r) => {
-          const exe = r.assets.find((a) => a.name === "iRL-Tracker.exe") || r.assets.find((a) => a.name === "LMU-Tracker.exe");
-          // dalla 1.6.0 nella stessa Release ci sono anche gli altri due programmi
-          const others = [["iRL Dashboard", "iRL-Dashboard.exe"], ["iRL Ingegnere", "iRL-Ingegnere.exe"]]
-            .map(([name, file]) => ({ name, url: r.assets.find((a) => a.name === file)?.browser_download_url }))
-            .filter((o) => o.url);
-          return exe && { others, v: r.tag_name.slice(9).split(".").map(Number), exe: exe.browser_download_url, size: exe.size, at: r.published_at, notes: r.body || "" };
-        })
-        .filter(Boolean)
-        .sort((a, b) => b.v[0] - a.v[0] || b.v[1] - a.v[1] || b.v[2] - a.v[2])
-        .slice(0, 2);
-      if (state.trackers.length) {
-        $trkVer.textContent = "Tracker " + state.trackers[0].v.join(".");
+      const rels = (await res.json()).filter((r) => !r.draft && !r.prerelease);
+      state.trackers = PROGRAMS.map((p) => ({
+        ...p,
+        list: rels.map((r) => {
+          const tag = p.tags.find((t) => r.tag_name.startsWith(t));
+          const v = tag && /^(\d+)\.(\d+)\.(\d+)$/.exec(r.tag_name.slice(tag.length));
+          const exe = v && p.files.map((f) => r.assets.find((a) => a.name === f)).find(Boolean);
+          // le note di una Release del tracker parlano del tracker: per gli altri due non si mostrano
+          return exe && { v: v.slice(1).map(Number), exe: exe.browser_download_url, size: exe.size, at: r.published_at, notes: tag === p.tags[0] ? r.body || "" : "" };
+        }).filter(Boolean).sort((a, b) => b.v[0] - a.v[0] || b.v[1] - a.v[1] || b.v[2] - a.v[2]).slice(0, 2),
+      })).filter((p) => p.list.length);
+      const trk = state.trackers.find((p) => p.name === "iRL Tracker");
+      if (trk) {
+        $trkVer.textContent = "Tracker " + trk.list[0].v.join(".");
         $trkVer.hidden = false;
       }
     } catch {
@@ -1880,7 +1885,7 @@
   }
 
   function renderTracker() {
-    const head = viewHead("iRL Tracker", "Il programma che manda i giri: la versione nuova e quella precedente");
+    const head = viewHead("Programmi", "Ognuno ha la sua versione: quella nuova e la precedente");
     const list = state.trackers;
     if (!list) {
       $app.innerHTML = head + `<div class="loading"><div class="spinner"></div>Cerco le versioni…</div>`;
@@ -1890,25 +1895,25 @@
       $app.innerHTML = head + `<div class="empty" style="padding:40px"><p>Non riesco a leggere le versioni adesso. <a class="foot-link" href="${RELEASES_PAGE}" target="_blank" rel="noopener">Aprile su GitHub</a>.</p></div>`;
       return;
     }
-    const card = (t, i) => `
+    const card = (p, t, i) => `
       <div class="panel reset trk">
         <div class="reset-body">
-          <div class="trk-head"><h2>Versione ${t.v.join(".")}</h2><span class="badge ${i ? "" : "rec"}">${i ? "PRECEDENTE" : "NUOVA"}</span></div>
-          <p>${new Date(t.at).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" })} · ${Math.round(t.size / 1048576)} MB</p>
+          <div class="trk-head"><h2>${p.name} ${t.v.join(".")}</h2><span class="badge ${i ? "" : "rec"}">${i ? "PRECEDENTE" : "NUOVA"}</span></div>
+          <p>${p.what} · ${new Date(t.at).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" })} · ${Math.round(t.size / 1048576)} MB</p>
           <p>${esc(t.notes)}</p>
-          <div class="rs-actions"><a class="btn${i ? " ghost" : ""}" href="${esc(t.exe)}">Scarica la ${t.v.join(".")}</a>${t.others.map((o) => `<a class="btn ghost" href="${esc(o.url)}">${o.name}</a>`).join("")}</div>
+          <div class="rs-actions"><a class="btn${i ? " ghost" : ""}" href="${esc(t.exe)}">Scarica la ${t.v.join(".")}</a></div>
         </div>
       </div>`;
-    $app.innerHTML = head + `<div class="trk-list">${list.map(card).join("")}</div>
+    $app.innerHTML = head + list.map((p) => `<div class="trk-list">${p.list.map((t, i) => card(p, t, i)).join("")}</div>`).join("") + `
       <div class="panel reset trk-help">
         <div class="reset-body">
           <h2>Di solito non serve scaricare niente</h2>
-          <p>Il tracker si aggiorna da solo, a gioco chiuso, e dalla 1.6.0 aggiorna anche iRL Dashboard e iRL Ingegnere se li hai. Per averla subito, anche col gioco aperto: clic destro sull'icona e <b>Aggiorna ora</b> (nella 1.5.1 e nelle precedenti la voce si chiama "Cerca aggiornamenti" e aspetta che chiudi il gioco).</p>
+          <p>Il tracker si aggiorna da solo, a gioco chiuso, e aggiorna anche iRL Dashboard e iRL Ingegnere se li hai, ognuno solo quando ne esce una versione più nuova della tua. Per averla subito, anche col gioco aperto: clic destro sull'icona e <b>Aggiorna ora</b> (nella 1.5.1 e nelle precedenti la voce si chiama "Cerca aggiornamenti" e aspetta che chiudi il gioco).</p>
           <h2>Se la versione nuova ti dà problemi</h2>
           <ol>
             <li>Clic destro sull'icona del tracker vicino all'orologio e metti la spunta a <b>Non aggiornare in automatico</b>.</li>
             <li>Dallo stesso menu scegli <b>Esci</b>.</li>
-            <li>Scarica qui la versione precedente e mettila al posto di quella che avevi, con lo stesso nome (<b>iRL-Tracker.exe</b>).</li>
+            <li>Scarica qui la versione precedente e mettila al posto di quella che avevi, con lo stesso nome (es. <b>iRL-Tracker.exe</b>).</li>
             <li>Aprila: login e giri restano. Se Windows avvisa, <b>Ulteriori informazioni</b> e poi <b>Esegui comunque</b>.</li>
           </ol>
           <p>Quando il problema è risolto togli la spunta: si aggiorna da solo.</p>

@@ -1,5 +1,5 @@
 // Cache dell'app per aprirla anche senza rete. I dati (Supabase) passano sempre dalla rete.
-const CACHE = "lmu-app-v53";
+const CACHE = "lmu-app-v54";
 const SHELL = ["./", "index.html", "licenze.html", "styles.css", "app.js", "config.js", "demo.js", "compare.js", "engineer.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/logo-firl.png", "icons/logo-firl-big.png",
   "fonts/fonts.css", "fonts/titillium-web-400-latin.woff2", "fonts/titillium-web-600-latin.woff2", "fonts/titillium-web-700-latin.woff2",
   "fonts/titillium-web-900-latin.woff2", "fonts/jetbrains-mono-latin.woff2"];
