@@ -81,13 +81,14 @@
             const temp = 18 + Math.floor(r() * 22);
             let fuel = 30 + r() * 55;
             let ve = c.cls === "LMP2" ? 0 : 0.55 + r() * 0.45;
-            const tyre = TYRES[Math.floor(r() * TYRES.length)];
+            const rain = (s + ti + di) % 7 === 0;   // sessione sul bagnato: gomme Wet, ~9% più lenti
+            const tyre = rain ? (TYRES[Math.floor(r() * TYRES.length)], "Wet") : TYRES[Math.floor(r() * TYRES.length)];
             for (let n = 1; n <= laps_n; n++) {
               const pit = n === 1;
               // ultimi giri delle sessioni di prova "di mezzo": lift and coast (più lenti, più piede alzato)
               const lico = s % 3 === 1 && n >= laps_n - 2;
               const noise = (r() - 0.35) * 0.012 + (r() < 0.1 ? r() * 0.02 : 0);
-              const lt = t.base * c.k * (1 + d.skill + learning + noise + (pit ? 0.06 : 0) + (lico ? 0.006 : 0));
+              const lt = t.base * c.k * (1 + d.skill + learning + noise + (pit ? 0.06 : 0) + (lico ? 0.006 : 0) + (rain ? 0.09 : 0));
               const sn = t.split.map((p) => p * (1 + (r() - 0.5) * 0.012));
               const sum = sn.reduce((a, b) => a + b, 0);
               const s1 = (lt * sn[0]) / sum;

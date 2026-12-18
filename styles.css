@@ -1004,6 +1004,25 @@ body[data-section="home"] .topbar { justify-content: flex-end; }
 .car-filter b { font-weight: 700; }
 .car-filter button { width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--accent); color: #fff; font-size: 15px; line-height: 1; cursor: pointer; }
 
+/* bagnato (18/12/2026): gomma blu con la W accanto al tempo, scelta Asciutto / Bagnato / Tutti */
+:root { --wet: #4aa8ff; }
+.wet-tyre { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%; margin-right: 6px; vertical-align: -3px;
+  border: 3px solid var(--wet); background: #0b1622; color: var(--wet); font: 900 9px/1 var(--sans); font-style: normal; }
+.col-tyre .wet-tyre { width: 15px; height: 15px; border-width: 2px; font-size: 8px; margin-right: 4px; }
+.seg.wet svg { width: 12px; height: 12px; vertical-align: -1px; margin-right: 4px; }
+.seg.wet .n { font-size: 11px; opacity: 0.6; font-variant-numeric: tabular-nums; }
+.seg.wet button.active[data-wet="wet"] { background: var(--wet); color: #04121f; }
+
+/* "sono io" (18/12/2026): la propria riga azzurra; non rosso (riga scelta), verde o viola (record) */
+.board tbody tr.me { background: rgba(80, 200, 255, 0.13); }
+.board tbody tr.me:hover { background: rgba(80, 200, 255, 0.18); }
+.board tbody tr.me td:first-child { box-shadow: inset 4px 0 0 #50c8ff; }
+.board tbody tr.me.sel td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
+.board tbody tr.me .nick { color: #7fd8ff; }
+.me-tag { display: inline-block; font: 900 italic 10px/1.4 var(--sans); letter-spacing: 0.08em; padding: 0 5px; margin-left: 6px; border-radius: 2px; vertical-align: 2px; background: #50c8ff; color: #04121f; }
+.me-pick { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.me-pick select { background: var(--surface); color: var(--text); border: 1px solid var(--line-2); padding: 4px 8px; font: inherit; }
+
 @media print {
   @page { size: A4; margin: 12mm; }
   :root {

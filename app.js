@@ -86,6 +86,12 @@
   const KINDS = { pace: "Passo", quali: "Qualifica", lico: "Lico" };
   // nella F1 niente lico
   const kindsHere = () => (isF1() ? { pace: KINDS.pace, quali: KINDS.quali } : KINDS);
+  // Giro sul bagnato = gomme da pioggia (016: lo dice il database; prima del 016 e nella demo dal nome delle gomme)
+  const WET_RE = /wet|rain|inter/i;
+  const isWet = (l) => (typeof l.wet === "boolean" ? l.wet : WET_RE.test(l.tyre_front || "") || WET_RE.test(l.tyre_rear || ""));
+  const WETS = { dry: "Asciutto", wet: "Bagnato", all: "Tutti" };
+  // gomma blu con la W (variante C scelta dal titolare il 18/12/2026)
+  const wetMark = (on = true) => (on ? `<span class="wet-tyre" title="Giro sul bagnato (gomme da pioggia)">W</span>` : "");
   function kindOf(l) {
     if (KINDS[l.kind]) return l.kind;
     if (l.session_type === "qualify" || l.session_type === "timetrial") return "quali";
@@ -159,6 +165,8 @@
     cls: CLASS_LABEL[saved.cls] ? saved.cls : "all",
     kind: KINDS[saved.kind] ? saved.kind : "pace",   // classifica passo o qualifica
     perDriver: saved.perDriver ?? true,
+    wet: WETS[saved.wet] ? saved.wet : "all",        // classifica asciutto, bagnato o tutti (mista)
+    me: saved.me || {},                               // gioco -> id del pilota scelto con "Sono io"
     selKey: null,
     data: null,
     raw: null,           // dati grezzi dell'ultimo caricamento (per aggiungere i giri nuovi)
@@ -182,7 +190,7 @@
     try {
       state.byGame[state.game] = { trackId: state.trackId, cls: state.cls };
       const lmu = state.byGame.lmu || {};
-      localStorage.setItem("lmu-ui", JSON.stringify({ tab: state.tab, trackId: lmu.trackId ?? null, cls: lmu.cls || "all", kind: state.kind, perDriver: state.perDriver, byGame: { f1_25: state.byGame.f1_25 } }));
+      localStorage.setItem("lmu-ui", JSON.stringify({ tab: state.tab, trackId: lmu.trackId ?? null, cls: lmu.cls || "all", kind: state.kind, perDriver: state.perDriver, wet: state.wet, me: state.me, byGame: { f1_25: state.byGame.f1_25 } }));
     } catch { /* non importa */ }
   }
   // Cambio di sezione: pista e classe scelte restano per ciascun gioco
@@ -251,7 +259,7 @@
   }
   const comboKey = (x) => `${x.driver_id}|${x.track_id}|${x.car_id}`;
   // Chiave di una riga di classifica: il passo tiene la chiave di prima (link e posizioni salvate restano validi)
-  const rowKey = (x) => comboKey(x) + ({ quali: "|Q", lico: "|L" }[kindOf(x)] || "");
+  const rowKey = (x) => comboKey(x) + ({ quali: "|Q", lico: "|L" }[kindOf(x)] || "") + (isWet(x) ? "|W" : "");
   const enc = encodeURIComponent;
 
   // Stessa logica delle viste SQL, per la demo
@@ -304,7 +312,7 @@
       }
     },
     history(r) {
-      const kind = state.data.legacy ? "" : `&kind=eq.${r.kind}`;
+      const kind = state.data.legacy ? "" : `&kind=eq.${r.kind}` + (state.data.hasWet ? `&wet=is.${r.wet}` : "");
       return api(`v_laps?select=lap_time,driven_at,valid&driver_id=eq.${r.driver_id}&track_id=eq.${r.track_id}&car_id=eq.${r.car_id}${kind}&valid=is.true&order=driven_at.asc&limit=1000`);
     },
     laps(r) {
@@ -471,7 +479,7 @@
         pbS: [num(p.best_s1), num(p.best_s2), num(p.best_s3)],
         theo: num(p.theoretical),
         laps: p.valid_laps, last: p.last_driven,
-        era: p.era_id ?? 0, lapId: p.lap_id, hasTrace: !!p.has_trace, kind, setup: p.setup || null,
+        era: p.era_id ?? 0, lapId: p.lap_id, hasTrace: !!p.has_trace, kind, setup: p.setup || null, wet: isWet(p),
         quali: kind === "quali" ? qualiInfo(p) || { session: true } : null,
         lap: {
           s: [num(lap.s1), num(lap.s2), num(lap.s3)],
@@ -495,7 +503,7 @@
     }
     const trackList = [...tracks.values()].sort((a, b) => (a.last < b.last ? 1 : -1));
     const maxLen = Math.max(...trackList.map((t) => t.length || 0), 1);
-    return { game, rows, tracks: trackList, maxLen, recent, resets, legacy: !!legacy, byKey: new Map(rows.map((r) => [r.key, r])) };
+    return { game, rows, tracks: trackList, maxLen, recent, resets, legacy: !!legacy, hasWet: pb.some((p) => typeof p.wet === "boolean"), byKey: new Map(rows.map((r) => [r.key, r])) };
   }
 
   // ---------------------------------------------------------------- live
@@ -641,8 +649,7 @@
     const b = baseFor(track);
     if (!b) return null;
     const base = b.best;
-    let rows = track.rows
-      .filter((r) => r.kind === state.kind && inFilter(r) && base[r.key] != null)
+    let rows = byWet(track.rows.filter((r) => r.kind === state.kind && inFilter(r) && base[r.key] != null), (r) => base[r.key])
       .map((r) => ({ id: state.perDriver ? r.driver_id : r.key, best: base[r.key] }));
     if (state.perDriver) {
       const by = new Map();
@@ -675,8 +682,23 @@
     const f = state.carFilter;
     return !f || f.game !== state.game || (f.re.test(r.car) && (!f.cls || r.rawCls === f.cls));
   }
+  // Asciutto / Bagnato / Tutti. Con Tutti per ogni pilota + auto vale il migliore dei due giri,
+  // con i settori migliori e i giri di tutti e due (bestOf: per le posizioni di prima del cambiamento).
+  function byWet(rows, bestOf = (r) => r.best) {
+    if (state.wet !== "all") return rows.filter((r) => r.wet === (state.wet === "wet"));
+    const by = new Map();
+    for (const r of rows) {
+      const k = r.driver_id + "|" + r.car_id;
+      const o = by.get(k);
+      if (!o) { by.set(k, r); continue; }
+      const [a, b] = bestOf(r) < bestOf(o) ? [r, o] : [o, r];
+      const pbS = a.pbS.map((s, i) => (s == null ? b.pbS[i] : b.pbS[i] == null ? s : Math.min(s, b.pbS[i])));
+      by.set(k, { ...a, pbS, theo: pbS.every((s) => s != null) ? pbS[0] + pbS[1] + pbS[2] : a.theo, laps: (a.laps || 0) + (b.laps || 0), last: a.last > b.last ? a.last : b.last });
+    }
+    return [...by.values()];
+  }
   function boardRows(track) {
-    let rows = track.rows.filter((r) => r.kind === state.kind && inFilter(r));
+    let rows = byWet(track.rows.filter((r) => r.kind === state.kind && inFilter(r)));
     if (state.perDriver) {
       const byDriver = new Map();
       for (const r of rows) {
@@ -712,7 +734,7 @@
     const liveHere = [...live.values()].filter((l) => l.track_id === track.id);
 
     const trackCards = d.tracks.map((t) => {
-      const tr = t.rows.filter((r) => r.kind === state.kind && inFilter(r));
+      const tr = byWet(t.rows.filter((r) => r.kind === state.kind && inFilter(r)));
       const rec = tr.reduce((a, r) => (!a || r.best < a.best ? r : a), null);
       const drivers = new Set(t.rows.map((r) => r.driver_id)).size;
       const nOn = [...live.values()].filter((l) => l.track_id === t.id).length;
@@ -732,6 +754,7 @@
     // Il viola va sul settore più veloce tra quelli mostrati (giri migliori): il miglior settore
     // assoluto (bestSec) può venire da un altro giro e allora non comparirebbe mai in tabella.
     const shownBest = [0, 1, 2].map((i) => Math.min(...rows.map((r) => r.lap.s[i] ?? Infinity)));
+    const me = state.me[state.game] || null;
     const before = baseFor(track) ? basePositions(track) : null;
     const body = rows.map((r, i) => {
       const gap = i === 0 ? null : r.best - leader.best;
@@ -745,12 +768,13 @@
       const flash = mv && Date.now() - mv.at < FLASH_MS ? "flash" : "";
       const onT = live.get(r.driver_id);
       const dot = onT && onT.track_id === r.track_id ? `<span class="live-dot" title="In pista ora · ${esc(onT.car)}"></span>` : "";
+      const isMe = r.driver_id === me;
       return `
-        <tr data-key="${esc(r.key)}" class="${r.key === state.selKey ? "sel" : ""} ${flash}">
+        <tr data-key="${esc(r.key)}" class="${r.key === state.selKey ? "sel" : ""} ${flash} ${isMe ? "me" : ""}">
           <td class="pos ${i < 3 ? "p" + (i + 1) : ""}">${i + 1}</td>
           <td><div class="driver"><span class="cls-bar ${isTeam(r.cls) ? "TEAM" : esc(r.cls)}"${clsStyle(r.cls)}></span><div style="min-width:0">
-            <div class="nick">${esc(r.nick)}${moveHtml(r, i, before)}${dot}</div><div class="car">${esc(r.car)}</div></div></div></td>
-          <td class="r"><span class="time-c">${r.setup ? `<button class="setup-dl" data-setup="${esc(r.key)}" title="Scarica l'ultimo setup salvato da ${esc(r.nick)} per questa pista e auto: ${esc(r.setup.file_name)}${r.setup.saved_at ? ` · salvato il ${new Date(r.setup.saved_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}` : ""}" aria-label="Scarica il setup">${SETUP_ICON}</button>` : ""}<span class="time">${fmtLap(r.best)}</span></span></td>
+            <div class="nick">${esc(r.nick)}${isMe ? `<span class="me-tag">TU</span>` : ""}${moveHtml(r, i, before)}${dot}</div><div class="car">${esc(r.car)}</div></div></div></td>
+          <td class="r"><span class="time-c">${r.setup ? `<button class="setup-dl" data-setup="${esc(r.key)}" title="Scarica l'ultimo setup salvato da ${esc(r.nick)} per questa pista e auto: ${esc(r.setup.file_name)}${r.setup.saved_at ? ` · salvato il ${new Date(r.setup.saved_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}` : ""}" aria-label="Scarica il setup">${SETUP_ICON}</button>` : ""}${wetMark(r.wet && state.wet !== "wet")}<span class="time">${fmtLap(r.best)}</span></span></td>
           <td class="r"><span class="gap">${i === 0 ? "" : fmtGap(gap)}</span></td>
           ${secs}
           <td class="r col-ideal"><span class="ideal">${fmtLap(r.theo)}</span></td>
@@ -777,8 +801,10 @@
       <div class="filters">
         <div class="seg" id="cls">${clsButtons}</div>
         ${carF ? `<span class="car-filter" title="Classifica della pista con solo l'auto della sfida della settimana">Solo <b>${esc(carF.name)}</b><button id="carFilterX" aria-label="Togli il filtro" title="Torna alla classifica di tutte le auto">×</button></span>` : ""}
+        ${wetSegHtml(track)}
         <label class="switch"><input type="checkbox" id="perDriver" ${state.perDriver ? "checked" : ""}>Solo la miglior auto di ogni pilota</label>
         ${eraSelectHtml()}
+        ${meSelectHtml()}
       </div>
 
       <section class="hero">
@@ -805,7 +831,7 @@
               <th class="r col-ideal">Ideale</th><th class="r col-laps">Giri</th><th class="r col-when">Quando</th>
             </tr></thead>
             <tbody>${body}</tbody>
-          </table></div>` : `<div class="empty" style="padding:40px">Nessun giro ${{ quali: "da qualifica", lico: "in lift and coast" }[state.kind] || "di passo"}${carF ? " con questa auto" : state.cls === "all" ? "" : isF1() ? " con questa squadra" : " in questa classe"} su questa pista.</div>`}
+          </table></div>` : `<div class="empty" style="padding:40px">Nessun giro ${{ quali: "da qualifica", lico: "in lift and coast" }[state.kind] || "di passo"}${{ dry: " all'asciutto", wet: " sul bagnato" }[state.wet] || ""}${carF ? " con questa auto" : state.cls === "all" ? "" : isF1() ? " con questa squadra" : " in questa classe"} su questa pista.</div>`}
         </div>
         <div class="side">
           <div class="panel" id="detail">${renderDetailHtml(rows, leader)}</div>
@@ -824,10 +850,37 @@
     fillChallenge();
   }
 
+  // Asciutto / Bagnato / Tutti, con quanti sono in ciascuna (con i filtri attuali)
+  function wetSegHtml(track) {
+    const SUN = `<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="3" fill="currentColor"/><path stroke="currentColor" stroke-width="1.4" d="M6 0v2M6 10v2M0 6h2M10 6h2M1.8 1.8l1.4 1.4M8.8 8.8l1.4 1.4M1.8 10.2l1.4-1.4M8.8 3.2l1.4-1.4"/></svg>`;
+    const DROP = `<svg viewBox="0 0 12 15" aria-hidden="true"><path fill="currentColor" d="M6 0C6 0 0 7 0 10a6 5 0 0 0 12 0C12 7 6 0 6 0z"/></svg>`;
+    const tip = { dry: "Solo i giri con gomme da asciutto", wet: "Solo i giri con gomme da pioggia", all: "Il giro migliore di ognuno, asciutto o bagnato (la gomma blu segna quelli sul bagnato)" };
+    const was = state.wet;
+    const count = (w) => {
+      state.wet = w;
+      const rows = byWet(track.rows.filter((r) => r.kind === state.kind && inFilter(r)));
+      state.wet = was;
+      return state.perDriver ? new Set(rows.map((r) => r.driver_id)).size : rows.length;
+    };
+    return `<div class="seg wet" id="wet">${Object.entries(WETS).map(([w, label]) => {
+      const n = count(w);
+      return `<button data-wet="${w}" class="${state.wet === w ? "active" : ""}" title="${tip[w]}" ${w === "wet" && !n && state.wet !== "wet" ? "disabled" : ""}>${{ dry: SUN, wet: DROP }[w] || ""}${label} <span class="n">${n}</span></button>`;
+    }).join("")}</div>`;
+  }
+
+  // "Sono io": il proprio nome si colora in classifica (scelto su questo PC o telefono, per gioco)
+  function meSelectHtml() {
+    const me = state.me[state.game] || "";
+    const drivers = [...new Map(state.data.rows.map((r) => [r.driver_id, r.nick])).entries()].sort((a, b) => a[1].localeCompare(b[1], "it"));
+    if (me && !drivers.some(([id]) => id === me)) drivers.push([me, "(non in classifica)"]);
+    return `<label class="me-pick" title="Il tuo nome si colora in classifica. Resta su questo PC o telefono">Sono io:
+      <select id="mePick"><option value="">—</option>${drivers.map(([id, nick]) => `<option value="${esc(id)}" ${id === me ? "selected" : ""}>${esc(nick)}</option>`).join("")}</select></label>`;
+  }
+
   // Scelta tra classifica passo e qualifica, con quanti sono in ciascuna (con i filtri attuali)
   function kindSegHtml(track) {
     const count = (k) => {
-      const rows = track.rows.filter((r) => r.kind === k && inFilter(r));
+      const rows = byWet(track.rows.filter((r) => r.kind === k && inFilter(r)));
       return state.perDriver ? new Set(rows.map((r) => r.driver_id)).size : rows.length;
     };
     const tip = isF1() ? {
@@ -880,7 +933,7 @@
       <div class="detail">
         <div class="d-head">
           <div><div class="nick">${esc(r.nick)}</div><div class="car">${esc(r.car)}</div></div>
-          <div class="d-time"><span class="time">${qualiBadge(r.quali)}${r.kind === "lico" ? licoBadge({ kind: "lico" }) : ""}${fmtLap(r.best)}</span><span class="gap">${isLeader ? "Record della pista" : fmtGap(r.best - leader.best) + " dal primo"}</span></div>
+          <div class="d-time"><span class="time">${qualiBadge(r.quali)}${r.kind === "lico" ? licoBadge({ kind: "lico" }) : ""}${wetMark(r.wet)}${fmtLap(r.best)}</span><span class="gap">${isLeader ? "Record della pista" : fmtGap(r.best - leader.best) + " dal primo"}</span></div>
         </div>
         ${detailActionsHtml(r)}
 
@@ -1019,6 +1072,11 @@
     );
     const pd = document.getElementById("perDriver");
     if (pd) pd.addEventListener("change", () => { state.perDriver = pd.checked; persist(); render(); });
+    $app.querySelectorAll("[data-wet]").forEach((b) =>
+      b.addEventListener("click", () => { state.wet = b.dataset.wet; state.selKey = null; persist(); render(); })
+    );
+    const mp = document.getElementById("mePick");
+    if (mp) mp.addEventListener("change", () => { state.me = { ...state.me, [state.game]: mp.value || undefined }; persist(); render(); });
     const era = document.getElementById("era");
     if (era) era.addEventListener("change", () => {
       state.era = era.value ? +era.value : null;
@@ -1476,7 +1534,7 @@
             <td class="r"><span class="time ${tc}">${fmtLap(l.lap_time)}</span></td>
             <td class="r"><span class="gap">${l.valid ? (isPb ? "" : fmtGap(l.lap_time - r.best)) : ""}</span></td>
             ${secs}
-            <td class="r col-tyre"><span class="gap">${esc(l.tyre_front || "—")}</span></td>
+            <td class="r col-tyre">${wetMark(isWet(l))}<span class="gap">${esc(l.tyre_front || "—")}</span></td>
             <td class="r col-fuel"><span class="gap">${used == null ? "—" : used.toFixed(f1 ? 2 : 1) + " " + fuelUnit(l)}</span></td>
             ${f1 ? `<td class="r col-ers"><span class="gap" title="Energia recuperata / usata nel giro">${l.ers_harvested == null && l.ers_deployed == null ? "—" : `+${num(l.ers_harvested ?? 0).toFixed(1)} / −${num(l.ers_deployed ?? 0).toFixed(1)}`}</span></td>` : ""}
             <td class="r col-wear"><span class="gap">${wear == null ? "—" : fmtWear(wear)}</span></td>
