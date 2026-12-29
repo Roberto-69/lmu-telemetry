@@ -1909,11 +1909,11 @@
   // Versioni dei programmi: ognuno ha le sue Release nel repository pubblico ("tracker-v", "dashboard-v",
   // "ingegnere-v", vedi irl_tracker/updater.py); fino alla 1.7.0 Dashboard e Ingegnere stavano in quelle del tracker.
   // Sul sito sempre due per programma: la più nuova e la precedente. Una Release segnata "pre-release" su GitHub è
-  // ritirata: non compare qui e i tracker non la installano
+  // ritirata: non compare qui e i tracker non la installano.
+  // iRL Ingegnere non è in elenco apposta (29/12/2026): lo dà il titolare a chi vuole; chi ce l'ha si aggiorna lo stesso
   const PROGRAMS = [
     { name: "iRL Tracker", tags: ["tracker-v"], files: ["iRL-Tracker.exe", "LMU-Tracker.exe"], what: "manda i giri" },
     { name: "iRL Dashboard", tags: ["dashboard-v", "tracker-v"], files: ["iRL-Dashboard.exe"], what: "i dati sopra il cruscotto" },
-    { name: "iRL Ingegnere", tags: ["ingegnere-v", "tracker-v"], files: ["iRL-Ingegnere.exe"], what: "i consigli a voce" },
   ];
   const RELEASES_PAGE = "https://github.com/Roberto-69/lmu-telemetry/releases";
   async function loadTrackerVersion() {
@@ -1966,7 +1966,7 @@
       <div class="panel reset trk-help">
         <div class="reset-body">
           <h2>Di solito non serve scaricare niente</h2>
-          <p>Il tracker si aggiorna da solo, a gioco chiuso, e aggiorna anche iRL Dashboard e iRL Ingegnere se li hai, ognuno solo quando ne esce una versione più nuova della tua. Per averla subito, anche col gioco aperto: clic destro sull'icona e <b>Aggiorna ora</b> (nella 1.5.1 e nelle precedenti la voce si chiama "Cerca aggiornamenti" e aspetta che chiudi il gioco).</p>
+          <p>Il tracker si aggiorna da solo, a gioco chiuso, e aggiorna anche gli altri programmi iRL che hai, ognuno solo quando ne esce una versione più nuova della tua. Per averla subito, anche col gioco aperto: clic destro sull'icona e <b>Aggiorna ora</b> (nella 1.5.1 e nelle precedenti la voce si chiama "Cerca aggiornamenti" e aspetta che chiudi il gioco).</p>
           <h2>Se la versione nuova ti dà problemi</h2>
           <ol>
             <li>Clic destro sull'icona del tracker vicino all'orologio e metti la spunta a <b>Non aggiornare in automatico</b>.</li>
